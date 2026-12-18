@@ -6,7 +6,7 @@
 <div id="authState" class="panel-sub">Checking sign-in…</div>
 <label class="field">Schedule start year (December dates belong to this year; January/February roll into the next year)<input id="year" type="number" min="2020" max="2100" value="2026"></label>
 <label class="field" style="margin-top:14px">Manufacturing schedule CSV<input id="csv" type="file" accept=".csv,text/csv"></label>
-<p class="panel-sub">Select <code>imports/gantt_schedule_import.csv</code>. Before importing, complete the blank <code>batchSize</code>, <code>holdingDays</code> and <code>packagingDays</code> columns. Keep product holding/packaging periods consistent across every row for the same SKU.</p>
+<p class="panel-sub">Upload a CSV with these seven columns: <code>batchRef, sku, batchSize, plannedQty, dateLabel, holdingDays, packagingDays</code>. Dates may be <code>18-Dec-26</code>, <code>3-Jan-27</code>, <code>15-Dec</code> or <code>YYYY-MM-DD</code>. Holding days are calendar days; packaging days exclude Saturdays. Each row controls that batch schedule; the product register retains a default period pair.</p>
 <button id="importBtn" class="btn primary" disabled style="margin-top:14px">Import Gantt schedule</button>
 <p id="result" class="panel-sub" style="margin-top:18px;white-space:pre-wrap"></p>
 <a href="./index.html">← Return to MIS</a></div></main>
