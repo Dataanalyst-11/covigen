@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function activeUser() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && profile().active == true; }
+    function manager() { return activeUser() && profile().role in ['manager', 'admin']; }
+    function recorder() { return activeUser() && profile().role in ['manager', 'admin', 'supervisor']; }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || manager());
+      // Provision users from Firebase Console or a trusted admin process.
+      allow create, update, delete: if false;
+    }
+    match /products/{id} {
+      allow read: if activeUser();
+      allow create, update, delete: if manager();
+    }
+    match /batches/{id} {
+      allow read: if activeUser();
+      allow create, update, delete: if manager();
+    }
+    match /activities/{id} {
+      allow read: if activeUser();
+      allow create, update, delete: if manager();
+    }
+    match /production_entries/{id} {
+      allow read: if activeUser();
+      allow create: if recorder()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.goodQty is number
+        && request.resource.data.rejectedQty is number
+        && request.resource.data.goodQty >= 0
+        && request.resource.data.rejectedQty >= 0;
+      allow update, delete: if manager();
+    }
+    match /activity_history/{id} {
+      allow read: if activeUser();
+      allow create: if recorder() && request.resource.data.changedBy == request.auth.uid;
+      allow update, delete: if false;
+    }
+    match /settings/{id} {
+      allow read: if activeUser();
+      allow write: if manager();
+    }
+  }
+}
