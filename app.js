@@ -6,7 +6,29 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 
 const $ = s => document.querySelector(s);
-const state = { user:null, profile:null, view:"dashboard", batches:[], products:[], activities:[], entries:[], users:[], period:{from:new Date(new Date().getFullYear(),new Date().getMonth(),1).toLocaleDateString("en-CA"),to:today()} };
+
+function today() {
+    return new Date().toLocaleDateString("en-CA");
+}
+
+const state = {
+    user: null,
+    profile: null,
+    view: "dashboard",
+    batches: [],
+    products: [],
+    activities: [],
+    entries: [],
+    users: [],
+    period: {
+        from: new Date(
+            new Date().getFullYear(),
+            new Date().getMonth(),
+            1
+        ).toLocaleDateString("en-CA"),
+        to: today()
+    }
+};
 const titles = {dashboard:"Overview",tasker:"Daily tasker",schedule:"Production schedule",batches:"Batch register",products:"Products & workflows",reports:"Reports"};
 const stageLabel = {manufacturing:"Manufacturing",holding:"Holding / settling",packaging:"Packaging"};
 const today = () => new Date().toLocaleDateString("en-CA");
