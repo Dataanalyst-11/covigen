@@ -1,0 +1,94 @@
+{
+  "users": {
+    "documentId": "Firebase Auth UID",
+    "fields": {
+      "displayName": "string",
+      "email": "string",
+      "role": "manager|supervisor|management|admin",
+      "active": "boolean",
+      "createdAt": "timestamp",
+      "superAdmin": "boolean (true only for the initial protected administrator)",
+      "permissions": "map<string, boolean> (individual permission grants; overrides legacy role defaults)",
+      "permissionsUpdatedAt": "timestamp",
+      "permissionsUpdatedBy": "uid"
+    }
+  },
+  "products": {
+    "fields": {
+      "name": "string",
+      "unit": "string",
+      "workflow": "string[] (manufacturing, holding, packaging)",
+      "active": "boolean",
+      "createdBy": "uid",
+      "createdAt": "timestamp"
+    }
+  },
+  "batches": {
+    "fields": {
+      "batchRef": "string unique by application validation",
+      "productId": "string",
+      "skuName": "string snapshot",
+      "targetQty": "number",
+      "startDate": "YYYY-MM-DD",
+      "priority": "string",
+      "packHours": "number",
+      "status": "planned|active|completed|cancelled",
+      "createdBy": "uid",
+      "createdAt": "timestamp",
+      "manualOverrideFields": "string[] (fields protected from later schedule imports)",
+      "importKey": "string (source batch reference key)"
+    }
+  },
+  "activities": {
+    "fields": {
+      "batchId": "string",
+      "batchRef": "string snapshot",
+      "skuName": "string snapshot",
+      "stage": "manufacturing|holding|packaging",
+      "activityDate": "YYYY-MM-DD",
+      "targetQty": "number|null",
+      "assignedTo": "string|null",
+      "status": "pending|in-progress|completed|cancelled",
+      "createdBy": "uid",
+      "createdAt": "timestamp",
+      "manualOverrideFields": "string[] (fields protected from later schedule imports)",
+      "importKey": "string (stable Gantt source row key)"
+    }
+  },
+  "production_entries": {
+    "fields": {
+      "activityId": "string",
+      "batchId": "string",
+      "batchRef": "string",
+      "skuName": "string",
+      "stage": "manufacturing|holding|packaging",
+      "entryDate": "YYYY-MM-DD",
+      "goodQty": "number",
+      "rejectedQty": "number",
+      "team": "string",
+      "startTime": "HH:mm",
+      "endTime": "HH:mm",
+      "remarks": "string",
+      "createdBy": "uid",
+      "createdAt": "timestamp"
+    }
+  },
+  "activity_history": {
+    "fields": {
+      "entityType": "string",
+      "entityId": "string",
+      "action": "string",
+      "before": "map (previous values for audit events)",
+      "after": "map (new values for audit events)",
+      "changedBy": "uid",
+      "changedAt": "timestamp"
+    }
+  },
+  "settings": {
+    "fields": {
+      "workingDays": "string[]",
+      "timezone": "Africa/Nairobi",
+      "units": "map"
+    }
+  }
+}

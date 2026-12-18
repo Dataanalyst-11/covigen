@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Import production Gantt | Covigen</title><link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main style="max-width:820px;margin:40px auto;padding:20px">
+    <div class="panel">
+      <p class="eyebrow">COVIGEN PRODUCTION MANAGER</p>
+      <h2>Import / update production Gantt</h2>
+      <p class="muted">Import permission is checked against your signed-in user profile. The preview matches existing batches and activities before any data is written.</p>
+      <div id="authState" class="panel-sub">Checking sign-in…</div>
+      <label class="field">Schedule starting year <input id="year" type="number" min="2020" max="2100" value="2026"></label>
+      <label class="field" style="margin-top:14px">Gantt schedule CSV <input id="csv" type="file" accept=".csv,text/csv"></label>
+      <p class="panel-sub">Select the Gantt CSV exported from your schedule. Required columns: batchRef, sku, stage, dateLabel, batchQty. Optional columns: sourceCode, packHoursTotal.</p>
+      <button id="importBtn" class="btn primary" disabled style="margin-top:14px">Prepare import preview</button>
+      <div id="preview" style="margin-top:18px"></div>
+      <button id="commitBtn" class="btn primary" disabled style="margin-top:12px">Confirm and apply import</button>
+      <p id="result" class="panel-sub" style="margin-top:18px;white-space:pre-wrap"></p>
+      <a href="./index.html">← Return to Production Manager</a>
+    </div>
+  </main>
+  <script type="module" src="./importer.js"></script>
+</body>
+</html>
