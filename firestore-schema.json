@@ -1,0 +1,86 @@
+{
+  "users": {
+    "documentId": "Firebase Auth UID",
+    "fields": {
+      "displayName": "string",
+      "email": "string",
+      "role": "manager|supervisor|management|admin",
+      "active": "boolean",
+      "createdAt": "timestamp"
+    }
+  },
+  "products": {
+    "fields": {
+      "name": "string",
+      "unit": "string",
+      "workflow": "string[] (manufacturing, holding, packaging)",
+      "active": "boolean",
+      "createdBy": "uid",
+      "createdAt": "timestamp"
+    }
+  },
+  "batches": {
+    "fields": {
+      "batchRef": "string unique by application validation",
+      "productId": "string",
+      "skuName": "string snapshot",
+      "targetQty": "number",
+      "startDate": "YYYY-MM-DD",
+      "priority": "string",
+      "packHours": "number",
+      "status": "planned|active|completed|cancelled",
+      "createdBy": "uid",
+      "createdAt": "timestamp"
+    }
+  },
+  "activities": {
+    "fields": {
+      "batchId": "string",
+      "batchRef": "string snapshot",
+      "skuName": "string snapshot",
+      "stage": "manufacturing|holding|packaging",
+      "activityDate": "YYYY-MM-DD",
+      "targetQty": "number|null",
+      "assignedTo": "string|null",
+      "status": "pending|in-progress|completed|cancelled",
+      "createdBy": "uid",
+      "createdAt": "timestamp"
+    }
+  },
+  "production_entries": {
+    "fields": {
+      "activityId": "string",
+      "batchId": "string",
+      "batchRef": "string",
+      "skuName": "string",
+      "stage": "manufacturing|holding|packaging",
+      "entryDate": "YYYY-MM-DD",
+      "goodQty": "number",
+      "rejectedQty": "number",
+      "team": "string",
+      "startTime": "HH:mm",
+      "endTime": "HH:mm",
+      "remarks": "string",
+      "createdBy": "uid",
+      "createdAt": "timestamp"
+    }
+  },
+  "activity_history": {
+    "fields": {
+      "entityType": "string",
+      "entityId": "string",
+      "action": "string",
+      "before": "map",
+      "after": "map",
+      "changedBy": "uid",
+      "changedAt": "timestamp"
+    }
+  },
+  "settings": {
+    "fields": {
+      "workingDays": "string[]",
+      "timezone": "Africa/Nairobi",
+      "units": "map"
+    }
+  }
+}

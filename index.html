@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102a43">
+  <title>Covigen Production Manager</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="loginScreen" class="login-screen">
+    <div class="login-card">
+      <div class="brand-mark">C</div><p class="eyebrow">COVIGEN LTD</p>
+      <h1>Production Manager</h1><p class="muted">Production planning, execution and performance.</p>
+      <form id="loginForm">
+        <label>Email address<input id="email" type="email" required autocomplete="username" placeholder="name@company.com"></label>
+        <label>Password<input id="password" type="password" required autocomplete="current-password" placeholder="Enter password"></label>
+        <button class="btn primary full" type="submit">Sign in</button>
+      </form>
+      <p id="loginError" class="error"></p>
+      <p class="tiny muted">Access is restricted to authorised Covigen personnel.</p>
+    </div>
+  </div>
+
+  <div id="appShell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="side-brand"><div class="brand-mark small">C</div><div><strong>COVIGEN</strong><small>PRODUCTION MANAGER</small></div></div>
+      <div class="nav-label">WORKSPACE</div>
+      <nav id="mainNav">
+        <button class="nav-item active" data-view="dashboard"><span>▦</span> Overview</button>
+        <button class="nav-item" data-view="tasker"><span>☷</span> Daily tasker</button>
+        <button class="nav-item" data-view="schedule"><span>▤</span> Production schedule</button>
+        <button class="nav-item" data-view="batches"><span>◫</span> Batch register</button>
+        <button class="nav-item" data-view="products"><span>◇</span> Products & workflows</button>
+        <button class="nav-item" data-view="reports"><span>▥</span> Reports</button>
+      </nav>
+      <div class="sidebar-bottom"><div class="user-mini"><div class="avatar" id="userInitial">U</div><div><strong id="userName">User</strong><small id="userRole">Role</small></div></div><button id="logoutBtn" class="logout">Sign out ↗</button></div>
+    </aside>
+    <main class="main-area">
+      <header class="topbar"><div><p class="eyebrow" id="pageEyebrow">PRODUCTION OPERATIONS</p><h2 id="pageTitle">Overview</h2></div><div class="top-actions"><span id="todayLabel" class="date-chip"></span><button id="refreshBtn" class="btn ghost">↻ Refresh</button></div></header>
+      <section id="viewRoot" class="view-root"></section>
+    </main>
+  </div>
+  <div id="toast" class="toast"></div>
+  <dialog id="modal" class="modal"><form method="dialog" class="modal-head"><div><p class="eyebrow">COVIGEN PRODUCTION</p><h3 id="modalTitle">New record</h3></div><button class="icon-btn" value="cancel" aria-label="Close">×</button></form><div id="modalBody" class="modal-body"></div></dialog>
+  <script type="module" src="./js/app.js"></script>
+</body></html>

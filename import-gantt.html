@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Import production Gantt | Covigen</title><link rel="stylesheet" href="./styles.css"></head>
+<body><main style="max-width:760px;margin:50px auto;padding:20px">
+<div class="panel"><p class="eyebrow">COVIGEN PRODUCTION MANAGER</p><h2>Import existing Gantt schedule</h2>
+<p class="muted">Manager-only utility. Imports products, 35 batch references and the dated M/H/P activity rows from the prepared CSV. Existing batch references cause the import to stop to prevent duplicates.</p>
+<div id="authState" class="panel-sub">Checking sign-in…</div>
+<label class="field">Schedule start year (the December dates belong to this year; January/February roll into the next year)<input id="year" type="number" min="2020" max="2100" value="2026"></label>
+<label class="field" style="margin-top:14px">Gantt schedule CSV<input id="csv" type="file" accept=".csv,text/csv"></label>
+<p class="panel-sub">Select <code>imports/gantt_schedule_import.csv</code> from the project folder.</p>
+<button id="importBtn" class="btn primary" disabled style="margin-top:14px">Import Gantt schedule</button>
+<p id="result" class="panel-sub" style="margin-top:18px;white-space:pre-wrap"></p>
+<a href="./index.html">← Return to Production Manager</a></div></main>
+<script type="module" src="./js/importer.js"></script></body></html>
