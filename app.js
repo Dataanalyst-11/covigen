@@ -1,6 +1,7 @@
 
-import { auth, db, firebaseConfigured } from "./firebase.js";
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+import { auth, db, firebaseConfigured, firebaseConfig } from "./firebase.js";
+import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, deleteUser, signOut, onAuthStateChanged, signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import {
   collection, doc, getDoc, getDocs, addDoc, setDoc, updateDoc, query, where, orderBy,
   serverTimestamp, onSnapshot, arrayUnion
@@ -545,6 +546,63 @@ $("#viewRoot").addEventListener("click", e => {
     }
 });
 
+$("#viewRoot").addEventListener("submit", async e => {
+    if (e.target.id !== "createManagementUser") return;
+    e.preventDefault();
+    await createManagementAccount(e.target);
+});
+
+async function createManagementAccount(form) {
+    if (!isSuperAdmin()) return toast("Only Super Admin can create accounts");
+    const displayName = form.elements.displayName.value.trim();
+    const email = form.elements.email.value.trim().toLowerCase();
+    const password = form.elements.password.value;
+    if (!displayName || !email || password.length < 6) return toast("Enter a name, valid email and password of at least 6 characters");
+
+    let secondaryApp;
+    let secondaryAuth;
+    let createdUser;
+    try {
+        secondaryApp = initializeApp(firebaseConfig, `management-account-${Date.now()}`);
+        secondaryAuth = getAuth(secondaryApp);
+        const credential = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+        createdUser = credential.user;
+        await setDoc(doc(db, "users", createdUser.uid), {
+            uid: createdUser.uid,
+            email,
+            displayName,
+            role: "management",
+            active: true,
+            superAdmin: false,
+            permissions: {},
+            createdAt: serverTimestamp(),
+            createdBy: state.user.uid
+        });
+        await addDoc(collection(db, "activity_history"), {
+            entityType: "user", entityId: createdUser.uid, action: "management_account_created",
+            after: { email, displayName, role: "management", permissions: {} },
+            changedBy: state.user.uid, changedAt: serverTimestamp()
+        });
+        form.reset();
+        await loadAll();
+        const userSelect = $("#permissionUser");
+        if (userSelect) {
+            userSelect.value = createdUser.uid;
+            syncPermissionChecklist();
+        }
+        toast("Management account created. Assign its permissions below.");
+    } catch (error) {
+        if (createdUser && secondaryAuth?.currentUser?.uid === createdUser.uid) {
+            try { await deleteUser(createdUser); } catch (_) {}
+        }
+        console.error("Management account creation failed:", error);
+        toast(error.code === "auth/email-already-in-use" ? "That email already has an account" : (error.message || "Could not create account"));
+    } finally {
+        if (secondaryAuth) { try { await signOut(secondaryAuth); } catch (_) {} }
+        if (secondaryApp) { try { await deleteApp(secondaryApp); } catch (_) {} }
+    }
+}
+
 $("#viewRoot").addEventListener("change", e => {
     if (e.target.id === "taskDate") {
         state.taskerDate = e.target.value || today();
@@ -734,7 +792,16 @@ function permissions() {
         return `<div class="panel"><h3>Super Admin access required</h3><p class="panel-sub">Only the initial Super Admin can grant or revoke permissions. Your account UID is:</p><p><code>${esc(state.user?.uid || "")}</code></p><p class="panel-sub">To bootstrap this account, copy the UID into <code>BOOTSTRAP_SUPER_ADMIN_UID</code> in <code>app.js</code> and <code>BOOTSTRAP_SUPER_ADMIN_UID</code> in <code>firestore.rules</code>, deploy the rules, then refresh this page.</p>${state.user?.uid === BOOTSTRAP_SUPER_ADMIN_UID ? `<button class="btn primary" id="bootstrapSuperAdmin">Activate Super Admin for this account</button>` : ""}</div>`;
     }
     const users = state.users.length ? state.users : [{ id: state.user.uid, ...state.profile }];
-    return `<div class="section-head"><div><h3>Access control centre</h3><p>Assign rights individually. These permissions apply regardless of the user's legacy role.</p></div></div><div class="panel"><p class="panel-sub">Super Admin account: ${esc(state.user.email || state.user.uid)}. Super Admin rights cannot be removed from this screen.</p><label class="field">Select user<select id="permissionUser">${users.map(u => `<option value="${esc(u.id)}">${esc(u.displayName || u.email || u.id)} — ${esc(u.role || "user")}${u.superAdmin ? " (Super Admin)" : ""}</option>`).join("")}</select></label><div id="permissionChecklist" class="permission-grid">${PERMISSIONS.map(([key,label]) => `<label class="permission-item"><input type="checkbox" data-permission="${key}"> <span>${label}</span></label>`).join("")}</div><div class="form-actions"><button class="btn primary" id="savePermissions">Save permissions</button></div></div>`;
+    return `<div class="section-head"><div><h3>Access control centre</h3><p>Create user accounts and assign only the access rights they need.</p></div></div>
+    <div class="panel"><h3>Create Management account</h3><p class="panel-sub">Create a separate login for Management. The account starts with no permissions; you decide what it can access below.</p>
+      <form id="createManagementUser" class="form-grid">
+        ${field("Full name", "displayName", "text", "", true)}
+        ${field("Email address", "email", "email", "", true)}
+        ${field("Temporary password (minimum 6 characters)", "password", "password", "", true, 'minlength="6" autocomplete="new-password"')}
+        <div class="form-actions"><button class="btn primary" type="submit">Create Management account</button></div>
+      </form>
+    </div>
+    <div class="panel"><p class="panel-sub">Super Admin account: ${esc(state.user.email || state.user.uid)}. Super Admin rights cannot be removed from this screen.</p><label class="field">Select user<select id="permissionUser">${users.map(u => `<option value="${esc(u.id)}">${esc(u.displayName || u.email || u.id)} — ${esc(u.role || "user")}${u.superAdmin ? " (Super Admin)" : ""}</option>`).join("")}</select></label><div id="permissionChecklist" class="permission-grid">${PERMISSIONS.map(([key,label]) => `<label class="permission-item"><input type="checkbox" data-permission="${key}"> <span>${label}</span></label>`).join("")}</div><div class="form-actions"><button class="btn primary" id="savePermissions">Save permissions</button></div></div>`;
 }
 
 function selectedPermissionUser() {
