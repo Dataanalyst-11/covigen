@@ -41,6 +41,12 @@ const state = {
     users: [],
     taskerMode: "today",
     taskerDate: today(),
+    tableFilters: {
+        products: { stage: "all", sort: "name", dir: "asc" },
+        batches: { search: "", sort: "batchRef", dir: "asc" },
+        schedule: { from: "", to: "", batch: "all", sort: "activityDate", dir: "asc" },
+        reports: { stage: "all", sort: "stage", dir: "asc" }
+    },
     period: {
         from: new Date(
             new Date().getFullYear(),
@@ -187,7 +193,9 @@ async function loadProfile(user) {
     state.user = user;
     state.profile = { uid: user.uid, ...snap.data() };
 
-    $("#userName").textContent = state.profile.displayName || user.email;
+    // The MIS account is the department's system identity; Admin remains its designation.
+    // Keep the user's underlying Firebase profile and authorization unchanged.
+    $("#userName").textContent = state.profile.superAdmin ? "MIS" : (state.profile.displayName || user.email);
     $("#userRole").textContent = state.profile.superAdmin ? "Admin" : (state.profile.role || "user");
     $("#userInitial").textContent = (state.profile.displayName || user.email || "U").slice(0, 1).toUpperCase();
 
@@ -285,6 +293,25 @@ function kpi(label, value, note, icon) {
     return `<div class="kpi"><div class="kpi-top"><span>${label}</span><span class="kpi-icon">${icon}</span></div><div class="kpi-value">${value}</div><div class="kpi-note">${note}</div></div>`;
 }
 
+function sortedRows(rows, key, direction = "asc") {
+    const sign = direction === "desc" ? -1 : 1;
+    return [...rows].sort((a, b) => {
+        const av = a?.[key] ?? "";
+        const bv = b?.[key] ?? "";
+        const an = Number(av), bn = Number(bv);
+        const bothNumeric = av !== "" && bv !== "" && Number.isFinite(an) && Number.isFinite(bn);
+        const result = bothNumeric ? an - bn : String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: "base" });
+        return result * sign;
+    });
+}
+
+function sortHeading(label, view, key) {
+    const cfg = state.tableFilters[view];
+    const active = cfg.sort === key;
+    const arrow = active ? (cfg.dir === "asc" ? "↑" : "↓") : "↕";
+    return `<th><button type="button" class="table-sort" data-sort-view="${view}" data-sort-key="${key}" aria-label="Sort by ${esc(label)}">${label} ${arrow}</button></th>`;
+}
+
 function dashboard() {
     const { from, to } = state.period;
 
@@ -320,7 +347,9 @@ function dashboard() {
 
     const pct = (a, t) => t ? Math.round(a / t * 100) : 0;
 
-    const recent = [...periodActivities]
+    // Upcoming means today and future only. Past overdue activities are excluded here.
+    const upcoming = state.activities
+        .filter(a => a.activityDate >= today() && a.status !== "cancelled")
         .sort((a, b) => (a.activityDate || "").localeCompare(b.activityDate || ""))
         .slice(0, 8);
 
@@ -333,8 +362,8 @@ function dashboard() {
     </div><div class="panel"><h3>Activity status</h3><p class="panel-sub">All scheduled activities to date.</p><div class="status-list">${[["Completed", complete, ""], ["In progress", due.filter(a => statusFor(a) === "in-progress").length, "progress"], ["Pending", due.filter(a => statusFor(a) === "pending").length, "pending"], ["Delayed", delayed, "delayed"]].map(([n, v, c]) =>
         `<div class="status-line"><span><i class="status-dot ${c}"></i>${n}</span><strong>${v}</strong></div>`
     ).join("")}</div></div></div>
-    <div class="section-head" style="margin-top:24px"><div><h3>Upcoming and outstanding activities</h3><p>Nearest scheduled production work.</p></div><button class="btn ghost" data-goto="tasker">Open daily tasker</button></div>
-    ${activityTable(recent)}</div>`;
+    <div class="section-head" style="margin-top:24px"><div><h3>Upcoming activities</h3><p>Activities scheduled from today onwards. Past activities are not shown here.</p></div><button class="btn ghost" data-goto="tasker">Open daily tasker</button></div>
+    ${activityTable(upcoming)}</div>`;
 }
 
 function activityTable(rows) {
@@ -374,39 +403,66 @@ function tasker() {
 }
 
 function batches() {
-    return `<div class="section-head"><div><h3>Batch register</h3><p>Batch-level production commitments and stage progress.</p></div>${hasPermission("create_batches") ? `<button class="btn primary" id="newBatch">+ Create batch</button>` : ""}</div>
-    <div class="table-wrap"><table><thead><tr><th>Batch ref</th><th>Product / SKU</th><th>Planned qty</th><th>Manufacturing</th><th>Holding</th><th>Packaging</th><th>Priority</th><th>Status</th></tr></thead><tbody>${state.batches.map(b => {
-        const aa = state.activities.filter(a => a.batchId === b.id);
+    const cfg = state.tableFilters.batches;
+    const term = cfg.search.trim().toLowerCase();
+    const rows = sortedRows(state.batches.filter(b =>
+        !term || `${b.batchRef || ""} ${b.skuName || ""}`.toLowerCase().includes(term)
+    ), cfg.sort, cfg.dir);
 
-        return `<tr><td><strong>${esc(b.batchRef)}</strong></td><td>${esc(b.skuName)}</td><td>${fmt(b.targetQty)} ${hasPermission("edit_batches") ? `<button class="action-link" data-edit-batch="${b.id}">Edit</button>` : ""}</td>${["manufacturing", "holding", "packaging"].map(s => {
-            const x = aa.filter(a => a.stage === s);
+    return `<div class="section-head"><div><h3>Batch register</h3><p>Batch-level production commitments and stage progress.</p></div>${hasPermission("create_batches") ? `<button class="btn primary" id="newBatch">+ Create batch</button>` : ""}</div>
+    <div class="filters"><label class="field">Find batch<input id="batchSearch" type="search" placeholder="Search batch reference or product" value="${esc(cfg.search)}"></label><span class="panel-sub">${rows.length} of ${state.batches.length} batches</span></div>
+    <div class="table-wrap"><table><thead><tr>${sortHeading("Batch ref", "batches", "batchRef")}${sortHeading("Product / SKU", "batches", "skuName")}${sortHeading("Planned qty", "batches", "targetQty")}<th>Manufacturing</th><th>Holding</th><th>Packaging</th>${sortHeading("Priority", "batches", "priority")}${sortHeading("Status", "batches", "status")}</tr></thead><tbody>${rows.map(b => {
+        const aa = state.activities.filter(a => a.batchId === b.id);
+        return `<tr><td><strong>${esc(b.batchRef)}</strong></td><td>${esc(b.skuName)}</td><td>${fmt(b.targetQty)} ${hasPermission("edit_batches") ? `<button class="action-link" data-edit-batch="${b.id}">Edit</button>` : ""}</td>${["manufacturing", "holding", "packaging"].map(stage => {
+            const x = aa.filter(a => a.stage === stage);
             return `<td>${x.length ? x.map(a => `<span class="tag ${statusFor(a)}">${statusFor(a)}</span>`).join(" ") : "—"}</td>`;
         }).join("")}<td>${esc(b.priority || "Normal")}</td><td><span class="tag">${esc(b.status || "planned")}</span></td></tr>`;
-    }).join("") || `<tr><td colspan="8" class="empty">No batches created.</td></tr>`}</tbody></table></div>`;
+    }).join("") || `<tr><td colspan="8" class="empty">No matching batches.</td></tr>`}</tbody></table></div>`;
 }
 
 function products() {
+    const cfg = state.tableFilters.products;
+    let rows = state.products.filter(p => cfg.stage === "all" || (p.workflow || []).includes(cfg.stage));
+    rows = sortedRows(rows, cfg.sort, cfg.dir);
     return `<div class="section-head"><div><h3>Product register</h3><p>Define each SKU and its own production workflow.</p></div>${hasPermission("manage_products") ? `<button class="btn primary" id="newProduct">+ Add product</button>` : ""}</div>
-    <div class="table-wrap"><table><thead><tr><th>SKU / product</th><th>Unit</th><th>Workflow stages</th><th>Active</th></tr></thead><tbody>${state.products.map(p =>
-        `<tr><td><strong>${esc(p.name)}</strong></td><td>${esc(p.unit || "units")}</td><td>${(p.workflow || []).map(s => `<span class="tag ${s}">${stageLabel[s] || s}</span>`).join(" ")}</td><td>${p.active === false ? "No" : "Yes"}</td></tr>`
-    ).join("") || `<tr><td colspan="4" class="empty">No products registered.</td></tr>`}</tbody></table></div>`;
+    <div class="filters"><label class="field">Filter by workflow stage<select id="productStageFilter"><option value="all" ${cfg.stage === "all" ? "selected" : ""}>All stages</option>${["manufacturing","holding","packaging"].map(x => `<option value="${x}" ${cfg.stage === x ? "selected" : ""}>${stageLabel[x]}</option>`).join("")}</select></label><span class="panel-sub">${rows.length} of ${state.products.length} products</span></div>
+    <div class="table-wrap"><table><thead><tr>${sortHeading("SKU / product", "products", "name")}${sortHeading("Unit", "products", "unit")}<th>Workflow stages</th>${sortHeading("Active", "products", "active")}</tr></thead><tbody>${rows.map(p =>
+        `<tr><td><strong>${esc(p.name)}</strong></td><td>${esc(p.unit || "units")}</td><td>${(p.workflow || []).map(stage => `<span class="tag ${stage}">${stageLabel[stage] || stage}</span>`).join(" ")}</td><td>${p.active === false ? "No" : "Yes"}</td></tr>`
+    ).join("") || `<tr><td colspan="4" class="empty">No matching products.</td></tr>`}</tbody></table></div>`;
 }
 
 function schedule() {
-    return `<div class="section-head"><div><h3>Production schedule</h3><p>Activity calendar by stage. Use the daily tasker to manage execution.</p></div><div class="filters">${hasPermission("import_plans") ? `<a class="btn ghost" href="./import-gantt.html">Import / update Gantt</a>` : ""}${hasPermission("create_activities") ? `<button class="btn primary" id="newActivity">+ Schedule activity</button>` : ""}</div></div>${activityTable([...state.activities].sort((a, b) => (a.activityDate || "").localeCompare(b.activityDate || "")))}`;
+    const cfg = state.tableFilters.schedule;
+    let rows = state.activities.filter(a =>
+        (!cfg.from || (a.activityDate || "") >= cfg.from) &&
+        (!cfg.to || (a.activityDate || "") <= cfg.to) &&
+        (cfg.batch === "all" || a.batchId === cfg.batch)
+    );
+    rows = sortedRows(rows, cfg.sort, cfg.dir);
+    return `<div class="section-head"><div><h3>Production schedule</h3><p>Activity calendar by stage. Filter by scheduled date and batch, then sort any listed column.</p></div><div class="filters">${hasPermission("import_plans") ? `<a class="btn ghost" href="./import-gantt.html">Import / update Gantt</a>` : ""}${hasPermission("create_activities") ? `<button class="btn primary" id="newActivity">+ Schedule activity</button>` : ""}</div></div>
+    <div class="filters"><label class="field">From date<input id="scheduleFrom" type="date" value="${esc(cfg.from)}"></label><label class="field">To date<input id="scheduleTo" type="date" value="${esc(cfg.to)}"></label><label class="field">Batch<select id="scheduleBatch"><option value="all">All batches</option>${state.batches.map(b => `<option value="${esc(b.id)}" ${cfg.batch === b.id ? "selected" : ""}>${esc(b.batchRef)} — ${esc(b.skuName)}</option>`).join("")}</select></label><button class="btn ghost" id="clearScheduleFilters" type="button">Clear filters</button><span class="panel-sub">${rows.length} activities</span></div>
+    <div class="table-wrap"><table><thead><tr>${sortHeading("Date", "schedule", "activityDate")}${sortHeading("Batch ref", "schedule", "batchRef")}${sortHeading("Product", "schedule", "skuName")}${sortHeading("Stage", "schedule", "stage")}${sortHeading("Target qty", "schedule", "targetQty")}<th>Actual qty</th>${sortHeading("Status", "schedule", "status")}<th></th></tr></thead><tbody>${rows.map(a => {
+        const b = state.batches.find(x => x.id === a.batchId) || {};
+        const status = statusFor(a);
+        return `<tr><td>${dateLabel(a.activityDate)}</td><td><strong>${esc(b.batchRef || a.batchRef || "—")}</strong></td><td>${esc(b.skuName || a.skuName || "—")}</td><td><span class="tag ${a.stage}">${stageLabel[a.stage] || a.stage}</span></td><td>${a.targetQty != null ? fmt(a.targetQty) : "—"}</td><td>${fmt(actualFor(a))}</td><td><span class="tag ${status}">${status}</span></td><td>${hasPermission("edit_plans") ? `<button class="action-link" data-edit-activity="${a.id}">Edit plan</button>` : ""} ${canRecord() ? `<button class="action-link" data-record="${a.id}">Record output</button>` : ""}</td></tr>`;
+    }).join("") || `<tr><td colspan="8" class="empty">No activities match the selected filters.</td></tr>`}</tbody></table></div>`;
 }
 
 function reports() {
-    const byStage = ["manufacturing", "holding", "packaging"].map(s => ({
-        stage: s,
-        planned: state.activities.filter(a => a.stage === s).reduce((v, a) => v + Number(a.targetQty || 0), 0),
-        actual: stageTotal(s)
-    }));
+    const cfg = state.tableFilters.reports;
+    let byStage = ["manufacturing", "holding", "packaging"].map(stage => {
+        const planned = state.activities.filter(a => a.stage === stage).reduce((v, a) => v + Number(a.targetQty || 0), 0);
+        const actual = stageTotal(stage);
+        return { stage, planned, actual, variance: actual - planned, achievement: planned ? actual / planned * 100 : -1 };
+    });
+    if (cfg.stage !== "all") byStage = byStage.filter(x => x.stage === cfg.stage);
+    byStage = sortedRows(byStage, cfg.sort, cfg.dir);
 
     return `<div class="section-head"><div><h3>Production performance report</h3><p>Aggregate planned activity quantities against recorded good output. Holding is tracked as a process stage, not counted as finished output.</p></div>${hasPermission("export_reports") ? `<button class="btn ghost" id="exportCsv">Export activity CSV</button>` : ""}</div>
-    <div class="table-wrap"><table><thead><tr><th>Stage</th><th>Planned target qty</th><th>Actual good qty</th><th>Variance</th><th>Achievement</th></tr></thead><tbody>${byStage.map(x =>
-        `<tr><td><span class="tag ${x.stage}">${stageLabel[x.stage]}</span></td><td>${fmt(x.planned)}</td><td>${fmt(x.actual)}</td><td>${fmt(x.actual - x.planned)}</td><td>${x.planned ? Math.round(x.actual / x.planned * 100) : "—"}%</td></tr>`
-    ).join("")}</tbody></table></div>
+    <div class="filters"><label class="field">Filter by stage<select id="reportStageFilter"><option value="all" ${cfg.stage === "all" ? "selected" : ""}>All stages</option>${["manufacturing","holding","packaging"].map(x => `<option value="${x}" ${cfg.stage === x ? "selected" : ""}>${stageLabel[x]}</option>`).join("")}</select></label><span class="panel-sub">${byStage.length} stage(s)</span></div>
+    <div class="table-wrap"><table><thead><tr>${sortHeading("Stage", "reports", "stage")}${sortHeading("Planned target qty", "reports", "planned")}${sortHeading("Actual good qty", "reports", "actual")}${sortHeading("Variance", "reports", "variance")}${sortHeading("Achievement", "reports", "achievement")}</tr></thead><tbody>${byStage.map(x =>
+        `<tr><td><span class="tag ${x.stage}">${stageLabel[x.stage]}</span></td><td>${fmt(x.planned)}</td><td>${fmt(x.actual)}</td><td>${fmt(x.variance)}</td><td>${x.achievement < 0 ? "—" : `${Math.round(x.achievement)}%`}</td></tr>`
+    ).join("") || `<tr><td colspan="5" class="empty">No report rows for this stage.</td></tr>`}</tbody></table></div>
     <p class="panel-sub" style="margin-top:12px">Important: the uploaded Gantt provides batch quantities and dates, but does not allocate daily output quantities. Imported activities therefore start without a daily target; set a target on each activity before using target-versus-actual achievement for that activity.</p>`;
 }
 
@@ -447,6 +503,16 @@ $("#viewRoot").addEventListener("click", e => {
         return;
     }
 
+    const sortButton = e.target.closest("[data-sort-view][data-sort-key]");
+    if (sortButton) {
+        const cfg = state.tableFilters[sortButton.dataset.sortView];
+        const key = sortButton.dataset.sortKey;
+        if (cfg.sort === key) cfg.dir = cfg.dir === "asc" ? "desc" : "asc";
+        else { cfg.sort = key; cfg.dir = "asc"; }
+        render();
+        return;
+    }
+
     const rec = e.target.closest("[data-record]");
     if (rec) { recordOutput(rec.dataset.record); return; }
     const editActivityButton = e.target.closest("[data-edit-activity]");
@@ -473,6 +539,10 @@ $("#viewRoot").addEventListener("click", e => {
     if (e.target.id === "printTasker") window.print();
     if (e.target.id === "dashApply") applyDashPeriod();
     if (e.target.id === "exportCsv") exportReport();
+    if (e.target.id === "clearScheduleFilters") {
+        state.tableFilters.schedule = { from: "", to: "", batch: "all", sort: "activityDate", dir: "asc" };
+        render();
+    }
 });
 
 $("#viewRoot").addEventListener("change", e => {
@@ -482,6 +552,25 @@ $("#viewRoot").addEventListener("change", e => {
         render();
     }
     if (e.target.id === "permissionUser") syncPermissionChecklist();
+    if (e.target.id === "productStageFilter") {
+        state.tableFilters.products.stage = e.target.value;
+        render();
+    }
+    if (e.target.id === "batchSearch") {
+        state.tableFilters.batches.search = e.target.value;
+        render();
+    }
+    if (e.target.id === "scheduleFrom" || e.target.id === "scheduleTo" || e.target.id === "scheduleBatch") {
+        const cfg = state.tableFilters.schedule;
+        cfg.from = $("#scheduleFrom")?.value || "";
+        cfg.to = $("#scheduleTo")?.value || "";
+        cfg.batch = $("#scheduleBatch")?.value || "all";
+        render();
+    }
+    if (e.target.id === "reportStageFilter") {
+        state.tableFilters.reports.stage = e.target.value;
+        render();
+    }
 });
 
 async function newProduct() {
