@@ -3,10 +3,28 @@ import { auth, db, firebaseConfigured } from "./firebase.js";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import {
   collection, doc, getDoc, getDocs, addDoc, setDoc, updateDoc, query, where, orderBy,
-  serverTimestamp, onSnapshot
+  serverTimestamp, onSnapshot, arrayUnion
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 
 const $ = s => document.querySelector(s);
+
+// Set this to the UID of the existing account that must become the first Super Admin.
+// The same UID must be placed in firestore.rules before deploying the bootstrap rule.
+const BOOTSTRAP_SUPER_ADMIN_UID = "sADW6FEBsKSts5hZOP6jaqWyLky1";
+
+const PERMISSIONS = [
+    ["view_dashboard", "View dashboard"],
+    ["view_plans", "View production plans, tasker and schedules"],
+    ["manage_products", "Add and maintain product register"],
+    ["create_batches", "Create batches"],
+    ["edit_batches", "Edit batch details and targets"],
+    ["create_activities", "Create scheduled activities"],
+    ["edit_plans", "Edit schedules, dates and daily targets"],
+    ["record_production", "Record actual production"],
+    ["import_plans", "Import and update production plans"],
+    ["view_reports", "View reports"],
+    ["export_reports", "Export reports"]
+];
 
 function today() {
     return new Date().toLocaleDateString("en-CA");
@@ -36,8 +54,9 @@ const titles = {
     tasker: "Daily tasker",
     schedule: "Production schedule",
     batches: "Batch register",
-    products: "Product settings",
-    reports: "Reports"
+    products: "Products & workflows",
+    reports: "Reports",
+    permissions: "User permissions"
 };
 
 const stageLabel = {
@@ -71,15 +90,36 @@ function toast(msg) {
     setTimeout(() => t.classList.remove("show"), 2600);
 }
 
-function canManage() {
-    return ["manager", "admin"].includes(state.profile?.role);
+function hasPermission(permission) {
+    const p = state.profile;
+    if (!p || p.active === false) return false;
+    if (p.superAdmin === true) return true;
+    if (p.permissions && typeof p.permissions === "object") return p.permissions[permission] === true;
+    // Backward-compatible access for existing profiles until Super Admin assigns granular rights.
+    if (["manager", "admin"].includes(p.role)) return true;
+    if (p.role === "supervisor") return ["view_dashboard", "view_plans", "record_production", "view_reports"].includes(permission);
+    if (p.role === "management") return ["view_dashboard", "view_plans", "view_reports"].includes(permission);
+    return false;
 }
 
-function canRecord() {
-    return ["manager", "admin", "supervisor"].includes(state.profile?.role);
+function canManage() { return hasPermission("create_batches") || hasPermission("create_activities") || hasPermission("edit_plans") || hasPermission("edit_batches"); }
+function canRecord() { return hasPermission("record_production"); }
+function isSuperAdmin() { return state.profile?.superAdmin === true && state.profile?.active !== false; }
+function canAccessPermissions() {
+    return isSuperAdmin() || state.user?.uid === BOOTSTRAP_SUPER_ADMIN_UID;
 }
 
 function setPage(view) {
+    const allowed = {
+        dashboard: hasPermission("view_dashboard"),
+        tasker: hasPermission("view_plans") || hasPermission("record_production"),
+        schedule: ["view_plans","create_activities","edit_plans","import_plans"].some(hasPermission),
+        batches: ["view_plans","create_batches","edit_batches"].some(hasPermission),
+        products: ["view_plans","manage_products","create_batches"].some(hasPermission),
+        reports: hasPermission("view_reports"),
+        permissions: canAccessPermissions()
+    };
+    if (!allowed[view]) { toast("Your account does not have access to this section"); return; }
     state.view = view;
     document.querySelectorAll(".nav-item").forEach(b =>
         b.classList.toggle("active", b.dataset.view === view)
@@ -113,17 +153,23 @@ function formButtons() {
 }
 
 async function loadAll() {
-    const [b, p, a, e] = await Promise.all(
-        ["batches", "products", "activities", "production_entries"].map(c =>
-            getDocs(collection(db, c))
-        )
-    );
-
-    state.batches = b.docs.map(d => ({ id: d.id, ...d.data() }));
-    state.products = p.docs.map(d => ({ id: d.id, ...d.data() }));
-    state.activities = a.docs.map(d => ({ id: d.id, ...d.data() }));
-    state.entries = e.docs.map(d => ({ id: d.id, ...d.data() }));
-
+    const canReadPlans = ["view_plans","view_dashboard","view_reports","record_production","create_batches","edit_batches","create_activities","edit_plans","import_plans"].some(hasPermission);
+    const canReadProducts = ["view_plans","view_dashboard","manage_products","create_batches","import_plans"].some(hasPermission);
+    const canReadEntries = ["view_dashboard","view_reports","record_production"].some(hasPermission);
+    const [b, p, a, e] = await Promise.all([
+        canReadPlans ? getDocs(collection(db, "batches")) : Promise.resolve(null),
+        canReadProducts ? getDocs(collection(db, "products")) : Promise.resolve(null),
+        canReadPlans ? getDocs(collection(db, "activities")) : Promise.resolve(null),
+        canReadEntries ? getDocs(collection(db, "production_entries")) : Promise.resolve(null)
+    ]);
+    state.batches = b ? b.docs.map(d => ({ id:d.id, ...d.data() })) : [];
+    state.products = p ? p.docs.map(d => ({ id:d.id, ...d.data() })) : [];
+    state.activities = a ? a.docs.map(d => ({ id:d.id, ...d.data() })) : [];
+    state.entries = e ? e.docs.map(d => ({ id:d.id, ...d.data() })) : [];
+    if (isSuperAdmin()) {
+        const u = await getDocs(collection(db, "users"));
+        state.users = u.docs.map(d => ({ id:d.id, ...d.data() }));
+    }
     render();
 }
 
@@ -140,14 +186,20 @@ async function loadProfile(user) {
     state.profile = { uid: user.uid, ...snap.data() };
 
     $("#userName").textContent = state.profile.displayName || user.email;
-    $("#userRole").textContent = state.profile.role === "manager" || state.profile.role === "admin" ? "Admin" : (state.profile.role || "user");
+    $("#userRole").textContent = state.profile.superAdmin ? "Admin" : (state.profile.role || "user");
     $("#userInitial").textContent = (state.profile.displayName || user.email || "U").slice(0, 1).toUpperCase();
 
     $("#loginScreen").classList.add("hidden");
     $("#appShell").classList.remove("hidden");
 
     await loadAll();
-    setPage("dashboard");
+    const landing = hasPermission("view_dashboard") ? "dashboard" :
+        (hasPermission("view_plans") || hasPermission("record_production")) ? "tasker" :
+        hasPermission("view_reports") ? "reports" :
+        ["create_batches","edit_batches"].some(hasPermission) ? "batches" :
+        ["create_activities","edit_plans","import_plans"].some(hasPermission) ? "schedule" :
+        hasPermission("manage_products") ? "products" : "permissions";
+    setPage(landing);
 }
 
 $("#loginForm").addEventListener("submit", async ev => {
@@ -155,7 +207,7 @@ $("#loginForm").addEventListener("submit", async ev => {
     $("#loginError").textContent = "";
 
     if (!firebaseConfigured) {
-        $("#loginError").textContent = "Add your Firebase web configuration in js/firebase.js before signing in.";
+        $("#loginError").textContent = "Check the Firebase web configuration in firebase.js before signing in.";
         return;
     }
 
@@ -293,7 +345,7 @@ function activityTable(rows) {
         const actual = actualFor(a);
         const status = statusFor(a);
 
-        return `<tr><td>${dateLabel(a.activityDate)}</td><td><strong>${esc(b.batchRef || a.batchRef || "—")}</strong></td><td>${esc(b.skuName || a.skuName || "—")}</td><td><span class="tag ${a.stage}">${stageLabel[a.stage] || a.stage}</span></td><td>${a.targetQty ? fmt(a.targetQty) : "—"}</td><td>${fmt(actual)}</td><td><span class="tag ${status}">${status}</span></td><td>${canRecord() ? `<button class="action-link" data-record="${a.id}">Record output</button>` : ""}</td></tr>`;
+        return `<tr><td>${dateLabel(a.activityDate)}</td><td><strong>${esc(b.batchRef || a.batchRef || "—")}</strong></td><td>${esc(b.skuName || a.skuName || "—")}</td><td><span class="tag ${a.stage}">${stageLabel[a.stage] || a.stage}</span></td><td>${a.targetQty != null ? fmt(a.targetQty) : "—"}</td><td>${fmt(actual)}</td><td><span class="tag ${status}">${status}</span></td><td>${hasPermission("edit_plans") ? `<button class="action-link" data-edit-activity="${a.id}">Edit plan</button>` : ""} ${canRecord() ? `<button class="action-link" data-record="${a.id}">Record output</button>` : ""}</td></tr>`;
     }).join("")}</tbody></table></div>`;
 }
 
@@ -318,26 +370,26 @@ function tasker() {
 }
 
 function batches() {
-    return `<div class="section-head"><div><h3>Batch register</h3><p>Batch-level production commitments and stage progress.</p></div>${canManage() ? `<button class="btn primary" id="newBatch">+ Create batch</button>` : ""}</div>
-    <div class="table-wrap"><table><thead><tr><th>Batch ref</th><th>Product / SKU</th><th>Batch size</th><th>Packaging target</th><th>Manufacturing</th><th>Holding</th><th>Packaging</th><th>Priority</th><th>Status</th></tr></thead><tbody>${state.batches.map(b => {
+    return `<div class="section-head"><div><h3>Batch register</h3><p>Batch-level production commitments and stage progress.</p></div>${hasPermission("create_batches") ? `<button class="btn primary" id="newBatch">+ Create batch</button>` : ""}</div>
+    <div class="table-wrap"><table><thead><tr><th>Batch ref</th><th>Product / SKU</th><th>Planned qty</th><th>Manufacturing</th><th>Holding</th><th>Packaging</th><th>Priority</th><th>Status</th></tr></thead><tbody>${state.batches.map(b => {
         const aa = state.activities.filter(a => a.batchId === b.id);
 
-        return `<tr><td><strong>${esc(b.batchRef)}</strong></td><td>${esc(b.skuName)}</td><td>${fmt(b.batchSize ?? b.targetQty)}</td><td>${fmt(b.plannedQty ?? b.targetQty)}</td>${["manufacturing", "holding", "packaging"].map(s => {
+        return `<tr><td><strong>${esc(b.batchRef)}</strong></td><td>${esc(b.skuName)}</td><td>${fmt(b.targetQty)} ${hasPermission("edit_batches") ? `<button class="action-link" data-edit-batch="${b.id}">Edit</button>` : ""}</td>${["manufacturing", "holding", "packaging"].map(s => {
             const x = aa.filter(a => a.stage === s);
             return `<td>${x.length ? x.map(a => `<span class="tag ${statusFor(a)}">${statusFor(a)}</span>`).join(" ") : "—"}</td>`;
         }).join("")}<td>${esc(b.priority || "Normal")}</td><td><span class="tag">${esc(b.status || "planned")}</span></td></tr>`;
-    }).join("") || `<tr><td colspan="9" class="empty">No batches created.</td></tr>`}</tbody></table></div>`;
+    }).join("") || `<tr><td colspan="8" class="empty">No batches created.</td></tr>`}</tbody></table></div>`;
 }
 
 function products() {
-    return `<div class="section-head"><div><h3>Product register</h3><p>Define each SKU and its own production workflow.</p></div>${canManage() ? `<button class="btn primary" id="newProduct">+ Add product</button>` : ""}</div>
-    <div class="table-wrap"><table><thead><tr><th>SKU / product</th><th>Unit</th><th>Holding days</th><th>Packaging days</th><th>Active</th><th></th></tr></thead><tbody>${state.products.map(p =>
-        `<tr><td><strong>${esc(p.name)}</strong></td><td>${esc(p.unit || "units")}</td><td>${Number(p.holdingDays || 0)}</td><td>${Number(p.packagingDays || 0)}</td><td>${p.active === false ? "No" : "Yes"}</td><td>${canManage() ? `<button class="action-link" data-edit-product="${p.id}">Edit periods</button>` : ""}</td></tr>`
-    ).join("") || `<tr><td colspan="6" class="empty">No products registered.</td></tr>`}</tbody></table></div>`;
+    return `<div class="section-head"><div><h3>Product register</h3><p>Define each SKU and its own production workflow.</p></div>${hasPermission("manage_products") ? `<button class="btn primary" id="newProduct">+ Add product</button>` : ""}</div>
+    <div class="table-wrap"><table><thead><tr><th>SKU / product</th><th>Unit</th><th>Workflow stages</th><th>Active</th></tr></thead><tbody>${state.products.map(p =>
+        `<tr><td><strong>${esc(p.name)}</strong></td><td>${esc(p.unit || "units")}</td><td>${(p.workflow || []).map(s => `<span class="tag ${s}">${stageLabel[s] || s}</span>`).join(" ")}</td><td>${p.active === false ? "No" : "Yes"}</td></tr>`
+    ).join("") || `<tr><td colspan="4" class="empty">No products registered.</td></tr>`}</tbody></table></div>`;
 }
 
 function schedule() {
-    return `<div class="section-head"><div><h3>Production schedule</h3><p>Manufacturing is entered once; holding and packaging dates are calculated automatically from product settings.</p></div></div>${activityTable([...state.activities].sort((a, b) => (a.activityDate || "").localeCompare(b.activityDate || "")))}`;
+    return `<div class="section-head"><div><h3>Production schedule</h3><p>Activity calendar by stage. Use the daily tasker to manage execution.</p></div><div class="filters">${hasPermission("import_plans") ? `<a class="btn ghost" href="./import-gantt.html">Import / update Gantt</a>` : ""}${hasPermission("create_activities") ? `<button class="btn primary" id="newActivity">+ Schedule activity</button>` : ""}</div></div>${activityTable([...state.activities].sort((a, b) => (a.activityDate || "").localeCompare(b.activityDate || "")))}`;
 }
 
 function reports() {
@@ -347,7 +399,7 @@ function reports() {
         actual: stageTotal(s)
     }));
 
-    return `<div class="section-head"><div><h3>Production performance report</h3><p>Aggregate planned activity quantities against recorded good output. Holding is tracked as a process stage, not counted as finished output.</p></div><button class="btn ghost" id="exportCsv">Export activity CSV</button></div>
+    return `<div class="section-head"><div><h3>Production performance report</h3><p>Aggregate planned activity quantities against recorded good output. Holding is tracked as a process stage, not counted as finished output.</p></div>${hasPermission("export_reports") ? `<button class="btn ghost" id="exportCsv">Export activity CSV</button>` : ""}</div>
     <div class="table-wrap"><table><thead><tr><th>Stage</th><th>Planned target qty</th><th>Actual good qty</th><th>Variance</th><th>Achievement</th></tr></thead><tbody>${byStage.map(x =>
         `<tr><td><span class="tag ${x.stage}">${stageLabel[x.stage]}</span></td><td>${fmt(x.planned)}</td><td>${fmt(x.actual)}</td><td>${fmt(x.actual - x.planned)}</td><td>${x.planned ? Math.round(x.actual / x.planned * 100) : "—"}%</td></tr>`
     ).join("")}</tbody></table></div>
@@ -363,10 +415,25 @@ function render() {
         schedule,
         batches,
         products,
-        reports
+        reports,
+        permissions
     };
 
     $("#viewRoot").innerHTML = views[state.view]();
+    if (state.view === "permissions") syncPermissionChecklist();
+    const navPermissions = {
+        dashboard: hasPermission("view_dashboard"),
+        tasker: hasPermission("view_plans") || hasPermission("record_production"),
+        schedule: ["view_plans","create_activities","edit_plans","import_plans"].some(hasPermission),
+        batches: ["view_plans","create_batches","edit_batches"].some(hasPermission),
+        products: ["view_plans","manage_products","create_batches"].some(hasPermission),
+        reports: hasPermission("view_reports"),
+        permissions: canAccessPermissions()
+    };
+    Object.entries(navPermissions).forEach(([view, visible]) => {
+        const item = document.querySelector(`[data-view="${view}"]`);
+        if (item) item.classList.toggle("hidden", !visible);
+    });
 }
 
 $("#viewRoot").addEventListener("click", e => {
@@ -377,16 +444,17 @@ $("#viewRoot").addEventListener("click", e => {
     }
 
     const rec = e.target.closest("[data-record]");
-    if (rec) {
-        recordOutput(rec.dataset.record);
-        return;
-    }
+    if (rec) { recordOutput(rec.dataset.record); return; }
+    const editActivityButton = e.target.closest("[data-edit-activity]");
+    if (editActivityButton) { editActivity(editActivityButton.dataset.editActivity); return; }
+    const editBatchButton = e.target.closest("[data-edit-batch]");
+    if (editBatchButton) { editBatch(editBatchButton.dataset.editBatch); return; }
 
     if (e.target.id === "newBatch") newBatch();
     if (e.target.id === "newProduct") newProduct();
-    const editProduct = e.target.closest("[data-edit-product]");
-    if (editProduct) editProductPeriods(editProduct.dataset.editProduct);
     if (e.target.id === "newActivity") newActivity();
+    if (e.target.id === "savePermissions") savePermissions();
+    if (e.target.id === "bootstrapSuperAdmin") bootstrapSuperAdmin();
 
     if (e.target.id === "printTasker") window.print();
     if (e.target.id === "dashApply") applyDashPeriod();
@@ -395,85 +463,28 @@ $("#viewRoot").addEventListener("click", e => {
 
 $("#viewRoot").addEventListener("change", e => {
     if (["taskDate", "taskStage", "taskStatus"].includes(e.target.id)) render();
+    if (e.target.id === "permissionUser") syncPermissionChecklist();
 });
 
-
-// Saturday is the only non-working day. Holding is elapsed calendar time;
-// packaging duration is counted in working days, starting on the packaging date.
-function addCalendarDays(iso, days) {
-    const d = new Date(iso + "T00:00:00");
-    d.setDate(d.getDate() + Number(days || 0));
-    return d.toLocaleDateString("en-CA");
-}
-function isWorkingDay(iso) {
-    return new Date(iso + "T00:00:00").getDay() !== 6;
-}
-function addWorkingDays(iso, days) {
-    let d = iso, count = 0;
-    while (count < Number(days || 0)) {
-        if (isWorkingDay(d)) count++;
-        if (count < Number(days || 0)) d = addCalendarDays(d, 1);
-    }
-    return d;
-}
-function splitTarget(total, days) {
-    const n = Math.max(1, Number(days || 0));
-    const value = Number(total || 0);
-    const base = Math.floor((value / n) * 10000) / 10000;
-    return Array.from({length:n}, (_,i) => i === n - 1 ? Math.round((value - base * (n - 1)) * 10000) / 10000 : base);
-}
-function buildBatchActivities(batch, product) {
-    const activities = [];
-    const holdingDays = Math.max(0, Number(product.holdingDays || 0));
-    const packagingDays = Math.max(0, Number(product.packagingDays || 0));
-    const packagingStart = addCalendarDays(batch.startDate, holdingDays);
-
-    activities.push({
-        stage: "manufacturing",
-        activityDate: batch.startDate,
-        targetQty: Number(batch.batchSize || 0)
-    });
-
-    // Show the intervening holding dates (not the manufacturing or packaging date).
-    for (let i = 0; i < holdingDays; i++) {
-        const date = addCalendarDays(batch.startDate, i);
-        activities.push({stage:"holding", activityDate:date, targetQty:Number(batch.batchSize || 0)});
-    }
-
-    if (packagingDays === 0) {
-        activities.push({
-            stage:"packaging",
-            activityDate:packagingStart,
-            targetQty:Number(batch.plannedQty || 0)
-        });
-    } else {
-        const dates = [];
-        let date = packagingStart;
-        while (dates.length < packagingDays) {
-            if (isWorkingDay(date)) dates.push(date);
-            date = addCalendarDays(date, 1);
-        }
-        const targets = splitTarget(batch.plannedQty, dates.length);
-        dates.forEach((d, i) => activities.push({
-            stage:"packaging", activityDate:d, targetQty:targets[i]
-        }));
-    }
-    return activities;
-}
-
 async function newProduct() {
-    showModal("Add product", `<form id="productForm"><div class="form-grid">${field("Product / SKU name", "name", "text", "", true)}${field("Unit of measure", "unit", "text", "pieces", true)}${field("Holding period (calendar days)", "holdingDays", "number", "0", true, 'min="0" step="1"')}${field("Packaging period (working days; Saturdays excluded)", "packagingDays", "number", "0", true, 'min="0" step="1"')}<p class="panel-sub full-span">Set both periods for each product. A zero-day period means the next stage proceeds immediately.</p></div>${formButtons()}</form>`);
+    if (!hasPermission("manage_products")) return toast("You do not have permission to add products");
+    showModal("Add product", `<form id="productForm"><div class="form-grid">${field("Product / SKU name", "name", "text", "", true)}${field("Unit of measure", "unit", "text", "pieces", true)}<label class="field full-span">Workflow stages (select all that apply)<div class="filters"><label><input type="checkbox" name="workflow" value="manufacturing" checked> Manufacturing</label><label><input type="checkbox" name="workflow" value="holding"> Holding / settling</label><label><input type="checkbox" name="workflow" value="packaging" checked> Packaging</label></div></label></div>${formButtons()}</form>`);
 
     $("#productForm").onsubmit = async e => {
         e.preventDefault();
 
         const f = new FormData(e.target);
+        const workflow = [...e.target.querySelectorAll('[name="workflow"]:checked')].map(x => x.value);
+
+        if (!workflow.length) {
+            toast("Select at least one workflow stage");
+            return;
+        }
+
         await addDoc(collection(db, "products"), {
             name: f.get("name").trim(),
             unit: f.get("unit"),
-            holdingDays: Number(f.get("holdingDays") || 0),
-            packagingDays: Number(f.get("packagingDays") || 0),
-            workflow: ["manufacturing", "holding", "packaging"],
+            workflow,
             active: true,
             createdAt: serverTimestamp(),
             createdBy: state.user.uid
@@ -485,57 +496,29 @@ async function newProduct() {
     };
 }
 
-
-async function editProductPeriods(productId) {
-    const p = state.products.find(x => x.id === productId);
-    if (!p) return;
-    showModal("Update product periods", `<form id="editProductForm"><div class="form-grid">${field("Product / SKU name", "name", "text", p.name, true)}${field("Unit of measure", "unit", "text", p.unit || "pieces", true)}${field("Holding period (calendar days)", "holdingDays", "number", String(p.holdingDays || 0), true, 'min="0" step="1"')}${field("Packaging period (working days; Saturdays excluded)", "packagingDays", "number", String(p.packagingDays || 0), true, 'min="0" step="1"')}</div>${formButtons()}</form>`);
-    $("#editProductForm").onsubmit = async e => {
-        e.preventDefault();
-        const f = new FormData(e.target);
-        await updateDoc(doc(db, "products", productId), {
-            name: f.get("name").trim(),
-            unit: f.get("unit"),
-            holdingDays: Number(f.get("holdingDays")),
-            packagingDays: Number(f.get("packagingDays")),
-            updatedAt: serverTimestamp(),
-            updatedBy: state.user.uid
-        });
-        closeModal();
-        await loadAll();
-        toast("Product periods updated. Existing batch schedules are unchanged; reschedule affected batches if needed.");
-    };
-}
-
 async function newBatch() {
+    if (!hasPermission("create_batches")) return toast("You do not have permission to create batches");
     if (!state.products.length) {
         toast("Add a product before creating a batch");
         return;
     }
 
-    showModal("Schedule manufacturing", `<form id="batchForm"><div class="form-grid">${field("Batch reference", "batchRef", "text", "", true)}${selectField("Product / SKU", "productId", state.products.map(p => ({ value: p.id, label: p.name })))}${field("Batch size (manufacturing & holding target)", "batchSize", "number", "", true, 'min="0.01" step="any"')}${field("Planned quantity (packaging target)", "plannedQty", "number", "", true, 'min="0.01" step="any"')}${field("Manufacturing date", "startDate", "date", today(), true)}${field("Priority", "priority", "text", "Normal")}</div><p class="panel-sub">Only enter the manufacturing date. Holding and packaging dates and daily packaging targets are generated from the product settings.</p>${formButtons()}</form>`);
+    showModal("Create production batch", `<form id="batchForm"><div class="form-grid">${field("Batch reference", "batchRef", "text", "", true)}${selectField("Product / SKU", "productId", state.products.map(p => ({ value: p.id, label: p.name })))}${field("Planned batch quantity", "targetQty", "number", "", true, 'min="0.01" step="any"')}${field("Planned start date", "startDate", "date", today(), true)}${field("Priority", "priority", "text", "Normal")}${field("Total packing hours (optional)", "packHours", "number", "", "", 'min="0" step="0.25"')}</div>${formButtons()}</form>`);
 
     $("#batchForm").onsubmit = async e => {
         e.preventDefault();
 
         const f = new FormData(e.target);
         const product = state.products.find(p => p.id === f.get("productId"));
-        if (!isWorkingDay(f.get("startDate"))) {
-            toast("Saturday is a non-working day. Choose a Sunday–Friday manufacturing date.");
-            return;
-        }
 
         const batch = {
             batchRef: f.get("batchRef").trim(),
             productId: product.id,
             skuName: product.name,
-            batchSize: Number(f.get("batchSize")),
-            plannedQty: Number(f.get("plannedQty")),
-            targetQty: Number(f.get("plannedQty")),
+            targetQty: Number(f.get("targetQty")),
             startDate: f.get("startDate"),
             priority: f.get("priority") || "Normal",
-            holdingDays: Number(product.holdingDays || 0),
-            packagingDays: Number(product.packagingDays || 0),
+            packHours: Number(f.get("packHours") || 0),
             status: "planned",
             createdAt: serverTimestamp(),
             createdBy: state.user.uid
@@ -543,16 +526,15 @@ async function newBatch() {
 
         const ref = await addDoc(collection(db, "batches"), batch);
 
-        for (const item of buildBatchActivities(batch, product)) {
+        for (const stage of product.workflow || []) {
             await addDoc(collection(db, "activities"), {
                 batchId: ref.id,
                 batchRef: batch.batchRef,
                 skuName: product.name,
-                stage: item.stage,
-                activityDate: item.activityDate,
-                targetQty: item.targetQty,
+                stage,
+                activityDate: batch.startDate,
+                targetQty: null,
                 status: "pending",
-                source: "Auto-generated schedule",
                 createdAt: serverTimestamp(),
                 createdBy: state.user.uid
             });
@@ -565,6 +547,7 @@ async function newBatch() {
 }
 
 async function newActivity() {
+    if (!hasPermission("create_activities")) return toast("You do not have permission to schedule activities");
     if (!state.batches.length) {
         toast("Create a batch first");
         return;
@@ -598,6 +581,7 @@ async function newActivity() {
 }
 
 async function recordOutput(activityId) {
+    if (!hasPermission("record_production")) return toast("You do not have permission to record production");
     const a = state.activities.find(x => x.id === activityId);
 
     showModal("Record production output", `<form id="entryForm"><div class="panel-sub">${esc(a.batchRef || "")} · ${esc(a.skuName || "")} · ${stageLabel[a.stage]}</div><div class="form-grid">${field("Good quantity completed", "goodQty", "number", "", true, 'min="0" step="any"')}${field("Rejected / damaged quantity", "rejectedQty", "number", "0", false, 'min="0" step="any"')}${field("Production date", "entryDate", "date", today(), true)}${field("Shift / team", "team", "text", "")}${field("Start time", "startTime", "time", "")}${field("End time", "endTime", "time", "")}<label class="field full-span">Remarks<textarea name="remarks"></textarea></label></div>${formButtons()}</form>`);
@@ -638,6 +622,86 @@ async function recordOutput(activityId) {
     };
 }
 
+function permissions() {
+    if (!isSuperAdmin()) {
+        return `<div class="panel"><h3>Super Admin access required</h3><p class="panel-sub">Only the initial Super Admin can grant or revoke permissions. Your account UID is:</p><p><code>${esc(state.user?.uid || "")}</code></p><p class="panel-sub">To bootstrap this account, copy the UID into <code>BOOTSTRAP_SUPER_ADMIN_UID</code> in <code>app.js</code> and <code>BOOTSTRAP_SUPER_ADMIN_UID</code> in <code>firestore.rules</code>, deploy the rules, then refresh this page.</p>${state.user?.uid === BOOTSTRAP_SUPER_ADMIN_UID ? `<button class="btn primary" id="bootstrapSuperAdmin">Activate Super Admin for this account</button>` : ""}</div>`;
+    }
+    const users = state.users.length ? state.users : [{ id: state.user.uid, ...state.profile }];
+    return `<div class="section-head"><div><h3>Access control centre</h3><p>Assign rights individually. These permissions apply regardless of the user's legacy role.</p></div></div><div class="panel"><p class="panel-sub">Super Admin account: ${esc(state.user.email || state.user.uid)}. Super Admin rights cannot be removed from this screen.</p><label class="field">Select user<select id="permissionUser">${users.map(u => `<option value="${esc(u.id)}">${esc(u.displayName || u.email || u.id)} — ${esc(u.role || "user")}${u.superAdmin ? " (Super Admin)" : ""}</option>`).join("")}</select></label><div id="permissionChecklist" class="permission-grid">${PERMISSIONS.map(([key,label]) => `<label class="permission-item"><input type="checkbox" data-permission="${key}"> <span>${label}</span></label>`).join("")}</div><div class="form-actions"><button class="btn primary" id="savePermissions">Save permissions</button></div></div>`;
+}
+
+function selectedPermissionUser() {
+    const selectedId = $("#permissionUser")?.value;
+    return state.users.find(u => u.id === selectedId) ||
+        (state.profile?.uid === selectedId ? { id: state.profile.uid, ...state.profile } : null);
+}
+
+function syncPermissionChecklist() {
+    const user = selectedPermissionUser();
+    document.querySelectorAll("[data-permission]").forEach(el => {
+        el.checked = user?.superAdmin === true || user?.permissions?.[el.dataset.permission] === true;
+        el.disabled = user?.superAdmin === true;
+    });
+}
+
+async function savePermissions() {
+    if (!isSuperAdmin()) return toast("Only Super Admin can change permissions");
+    const user = selectedPermissionUser();
+    if (!user) return toast("Select a user");
+    if (user.superAdmin) return toast("Super Admin rights are protected");
+    const permissions = {};
+    document.querySelectorAll("[data-permission]").forEach(el => permissions[el.dataset.permission] = el.checked);
+    const before = user.permissions || {};
+    await updateDoc(doc(db, "users", user.id), { permissions, permissionsUpdatedAt: serverTimestamp(), permissionsUpdatedBy: state.user.uid });
+    await addDoc(collection(db, "activity_history"), { entityType: "user", entityId: user.id, action: "permissions_updated", before, after: permissions, changedBy: state.user.uid, changedAt: serverTimestamp() });
+    await loadAll();
+    toast("User permissions saved");
+}
+
+async function bootstrapSuperAdmin() {
+    if (!state.user || state.user.uid !== BOOTSTRAP_SUPER_ADMIN_UID || BOOTSTRAP_SUPER_ADMIN_UID.includes("PASTE_")) return toast("Set the verified UID in app.js and firestore.rules first");
+    await updateDoc(doc(db, "users", state.user.uid), { superAdmin: true, role: "admin", permissions: {}, superAdminActivatedAt: serverTimestamp() });
+    const snap = await getDoc(doc(db, "users", state.user.uid));
+    state.profile = { uid: state.user.uid, ...snap.data() };
+    await loadAll();
+    setPage("permissions");
+    toast("Super Admin access activated");
+}
+
+async function writeAudit(entityType, entityId, action, before, after) {
+    await addDoc(collection(db, "activity_history"), { entityType, entityId, action, before, after, changedBy: state.user.uid, changedAt: serverTimestamp() });
+}
+
+async function editActivity(id) {
+    if (!hasPermission("edit_plans")) return toast("You do not have permission to edit plans");
+    const a = state.activities.find(x => x.id === id); if (!a) return;
+    showModal("Edit scheduled activity", `<form id="editActivityForm"><div class="form-grid">${field("Scheduled date", "activityDate", "date", a.activityDate, true)}${field("Daily target quantity", "targetQty", "number", a.targetQty ?? "", false, 'min="0" step="any"')}${selectField("Status", "status", ["pending","in-progress","completed","cancelled"].map(x=>({value:x,label:x})), a.status || "pending")}${field("Supervisor / assignee", "assignedTo", "text", a.assignedTo || "")}</div>${formButtons()}</form>`);
+    $("#editActivityForm").onsubmit = async e => {
+        e.preventDefault(); const f = new FormData(e.target);
+        const before = { activityDate:a.activityDate, targetQty:a.targetQty ?? null, status:a.status || "pending", assignedTo:a.assignedTo || "" };
+        const after = { activityDate:f.get("activityDate"), targetQty:f.get("targetQty") === "" ? null : Number(f.get("targetQty")), status:f.get("status"), assignedTo:f.get("assignedTo") };
+        const auditAfter = { ...after };
+        await updateDoc(doc(db,"activities",id), { ...after, manualOverrideFields: arrayUnion("activityDate", "targetQty") });
+        await writeAudit("activity",id,"plan_updated",before,auditAfter);
+        closeModal(); await loadAll(); toast("Plan updated and recorded in history");
+    };
+}
+
+async function editBatch(id) {
+    if (!hasPermission("edit_batches")) return toast("You do not have permission to edit batches");
+    const b = state.batches.find(x => x.id === id); if (!b) return;
+    showModal("Edit batch commitment", `<form id="editBatchForm"><div class="form-grid">${field("Planned batch quantity", "targetQty", "number", b.targetQty, true, 'min="0" step="any"')}${field("Planned start date", "startDate", "date", b.startDate, true)}${field("Priority", "priority", "text", b.priority || "Normal")}</div>${formButtons()}</form>`);
+    $("#editBatchForm").onsubmit = async e => {
+        e.preventDefault(); const f = new FormData(e.target);
+        const before = { targetQty:b.targetQty, startDate:b.startDate, priority:b.priority || "Normal" };
+        const after = { targetQty:Number(f.get("targetQty")), startDate:f.get("startDate"), priority:f.get("priority") || "Normal" };
+        const auditAfter = { ...after };
+        await updateDoc(doc(db,"batches",id), { ...after, manualOverrideFields: arrayUnion("targetQty", "startDate", "priority") });
+        await writeAudit("batch",id,"batch_plan_updated",before,auditAfter);
+        closeModal(); await loadAll(); toast("Batch plan updated");
+    };
+}
+
 function applyDashPeriod() {
     const from = $("#dashFrom").value;
     const to = $("#dashTo").value;
@@ -652,6 +716,7 @@ function applyDashPeriod() {
 }
 
 function exportReport() {
+    if (!hasPermission("export_reports")) return toast("You do not have permission to export reports");
     const rows = [
         ["Date", "Batch Ref", "Product", "Stage", "Target Qty", "Actual Good Qty", "Status"],
         ...state.activities.map(a => {
