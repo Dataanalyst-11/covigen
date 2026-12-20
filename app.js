@@ -1,6 +1,6 @@
 
-import { auth, db, firebaseConfigured } from "./firebase.js";
-import { initializeApp, deleteApp, getApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+import { auth, db, firebaseConfigured, firebaseConfig } from "./firebase.js";
+import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import { getAuth, createUserWithEmailAndPassword, deleteUser, signOut, onAuthStateChanged, signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import {
   collection, doc, getDoc, getDocs, addDoc, setDoc, updateDoc, query, where, orderBy,
@@ -46,7 +46,7 @@ const state = {
         products: { stage: "all", sort: "name", dir: "asc" },
         batches: { search: "", sort: "batchRef", dir: "asc" },
         schedule: { from: "", to: "", batch: "all", sort: "activityDate", dir: "asc" },
-        reports: { stage: "all", sort: "stage", dir: "asc" }
+        reports: { stage: "all", batch: "all", from: "", to: "", sort: "stage", dir: "asc" }
     },
     period: {
         from: new Date(
@@ -451,22 +451,120 @@ function schedule() {
 
 function reports() {
     const cfg = state.tableFilters.reports;
-    let byStage = ["manufacturing", "holding", "packaging"].map(stage => {
-        const planned = state.activities.filter(a => a.stage === stage).reduce((v, a) => v + Number(a.targetQty || 0), 0);
-        const actual = stageTotal(stage);
-        return { stage, planned, actual, variance: actual - planned, achievement: planned ? actual / planned * 100 : -1 };
+    const defaultFrom = state.period.from || today();
+    const defaultTo = state.period.to || today();
+    const from = cfg.from || defaultFrom;
+    const to = cfg.to || defaultTo;
+    const days = Math.max(1, Math.round((new Date(to + "T00:00:00") - new Date(from + "T00:00:00")) / 86400000) + 1);
+    const previousToDate = new Date(from + "T00:00:00");
+    previousToDate.setDate(previousToDate.getDate() - 1);
+    const previousTo = previousToDate.toLocaleDateString("en-CA");
+    const previousFromDate = new Date(previousToDate);
+    previousFromDate.setDate(previousFromDate.getDate() - days + 1);
+    const previousFrom = previousFromDate.toLocaleDateString("en-CA");
+
+    const inRange = (date, start, finish) => !!date && date >= start && date <= finish;
+    const selectedActivities = state.activities.filter(a =>
+        inRange(a.activityDate, from, to) && a.status !== "cancelled" &&
+        (cfg.stage === "all" || a.stage === cfg.stage) &&
+        (cfg.batch === "all" || a.batchId === cfg.batch)
+    );
+    const selectedEntries = state.entries.filter(e =>
+        inRange(e.entryDate, from, to) &&
+        (cfg.stage === "all" || e.stage === cfg.stage) &&
+        (cfg.batch === "all" || e.batchId === cfg.batch)
+    );
+    const previousActivities = state.activities.filter(a =>
+        inRange(a.activityDate, previousFrom, previousTo) && a.status !== "cancelled" &&
+        (cfg.stage === "all" || a.stage === cfg.stage) &&
+        (cfg.batch === "all" || a.batchId === cfg.batch)
+    );
+    const previousEntries = state.entries.filter(e =>
+        inRange(e.entryDate, previousFrom, previousTo) &&
+        (cfg.stage === "all" || e.stage === cfg.stage) &&
+        (cfg.batch === "all" || e.batchId === cfg.batch)
+    );
+
+    const sum = (rows, key) => rows.reduce((total, row) => total + Number(row[key] || 0), 0);
+    const metrics = (activities, entries) => {
+        const planned = sum(activities, "targetQty");
+        const good = sum(entries, "goodQty");
+        const rejected = sum(entries, "rejectedQty");
+        const variance = good - planned;
+        const achievement = planned ? good / planned * 100 : null;
+        const yieldPct = good + rejected ? good / (good + rejected) * 100 : null;
+        return { planned, good, rejected, variance, achievement, yieldPct };
+    };
+    const current = metrics(selectedActivities, selectedEntries);
+    const previous = metrics(previousActivities, previousEntries);
+    const change = (value, prior) => prior ? ((value - prior) / Math.abs(prior)) * 100 : null;
+    const changeText = (value, prior, suffix = "%") => {
+        const delta = change(value, prior);
+        if (delta === null) return "No prior-period baseline";
+        return `${delta > 0 ? "+" : ""}${Math.round(delta)}${suffix} vs previous period`;
+    };
+    const pct = current.planned ? Math.round(current.good / current.planned * 100) : 0;
+    const completed = selectedActivities.filter(a => {
+        const actual = selectedEntries.filter(e => e.activityId === a.id).reduce((v, e) => v + Number(e.goodQty || 0), 0);
+        return Number(a.targetQty || 0) > 0 && actual >= Number(a.targetQty);
+    }).length;
+    const delayed = selectedActivities.filter(a => {
+        const actual = selectedEntries.filter(e => e.activityId === a.id).reduce((v, e) => v + Number(e.goodQty || 0), 0);
+        return a.activityDate < today() && (Number(a.targetQty || 0) === 0 || actual < Number(a.targetQty));
+    }).length;
+
+    const stages = ["manufacturing", "holding", "packaging"].filter(stage => cfg.stage === "all" || cfg.stage === stage).map(stage => {
+        const acts = selectedActivities.filter(a => a.stage === stage);
+        const ents = selectedEntries.filter(e => e.stage === stage);
+        const m = metrics(acts, ents);
+        return { stage, ...m };
     });
-    if (cfg.stage !== "all") byStage = byStage.filter(x => x.stage === cfg.stage);
-    byStage = sortedRows(byStage, cfg.sort, cfg.dir);
+    const batchIds = [...new Set([...selectedActivities.map(a => a.batchId), ...selectedEntries.map(e => e.batchId)].filter(Boolean))];
+    let batchRows = batchIds.map(id => {
+        const acts = selectedActivities.filter(a => a.batchId === id);
+        const ents = selectedEntries.filter(e => e.batchId === id);
+        const batch = state.batches.find(b => b.id === id) || {};
+        const first = acts[0] || ents[0] || {};
+        return { batchRef: batch.batchRef || first.batchRef || id, skuName: batch.skuName || first.skuName || "—", ...metrics(acts, ents) };
+    });
+    batchRows = sortedRows(batchRows, cfg.sort, cfg.dir);
 
-    return `<div class="section-head"><div><h3>Production performance report</h3><p>Aggregate planned activity quantities against recorded good output. Holding is tracked as a process stage, not counted as finished output.</p></div>${hasPermission("export_reports") ? `<button class="btn ghost" id="exportCsv">Export activity CSV</button>` : ""}</div>
-    <div class="filters"><label class="field">Filter by stage<select id="reportStageFilter"><option value="all" ${cfg.stage === "all" ? "selected" : ""}>All stages</option>${["manufacturing","holding","packaging"].map(x => `<option value="${x}" ${cfg.stage === x ? "selected" : ""}>${stageLabel[x]}</option>`).join("")}</select></label><span class="panel-sub">${byStage.length} stage(s)</span></div>
-    <div class="table-wrap"><table><thead><tr>${sortHeading("Stage", "reports", "stage")}${sortHeading("Planned target qty", "reports", "planned")}${sortHeading("Actual good qty", "reports", "actual")}${sortHeading("Variance", "reports", "variance")}${sortHeading("Achievement", "reports", "achievement")}</tr></thead><tbody>${byStage.map(x =>
-        `<tr><td><span class="tag ${x.stage}">${stageLabel[x.stage]}</span></td><td>${fmt(x.planned)}</td><td>${fmt(x.actual)}</td><td>${fmt(x.variance)}</td><td>${x.achievement < 0 ? "—" : `${Math.round(x.achievement)}%`}</td></tr>`
-    ).join("") || `<tr><td colspan="5" class="empty">No report rows for this stage.</td></tr>`}</tbody></table></div>
-    <p class="panel-sub" style="margin-top:12px">Important: the uploaded Gantt provides batch quantities and dates, but does not allocate daily output quantities. Imported activities therefore start without a daily target; set a target on each activity before using target-versus-actual achievement for that activity.</p>`;
+    const dayMap = new Map();
+    selectedActivities.forEach(a => {
+        if (!dayMap.has(a.activityDate)) dayMap.set(a.activityDate, { date: a.activityDate, planned: 0, actual: 0, rejected: 0 });
+        dayMap.get(a.activityDate).planned += Number(a.targetQty || 0);
+    });
+    selectedEntries.forEach(e => {
+        if (!dayMap.has(e.entryDate)) dayMap.set(e.entryDate, { date: e.entryDate, planned: 0, actual: 0, rejected: 0 });
+        dayMap.get(e.entryDate).actual += Number(e.goodQty || 0);
+        dayMap.get(e.entryDate).rejected += Number(e.rejectedQty || 0);
+    });
+    const dailyRows = [...dayMap.values()].sort((a, b) => a.date.localeCompare(b.date));
+    const maxDaily = Math.max(1, ...dailyRows.map(x => Math.max(x.planned, x.actual)));
+
+    const insight = current.planned === 0 && current.good === 0
+        ? "No planned targets or recorded production were found for this selection. Confirm that schedules and production entries have been captured."
+        : current.achievement !== null && current.achievement >= 100
+            ? `Output met or exceeded the plan by ${fmt(current.good - current.planned)} units. Review quality and rejected quantities before closing the period.`
+            : `Output is ${fmt(Math.max(0, current.planned - current.good))} units below plan. Review the stage and batch breakdown to identify where the shortfall occurred.`;
+    const qualityInsight = current.rejected > 0
+        ? ` ${fmt(current.rejected)} rejected units were recorded; good-output yield is ${current.yieldPct === null ? "—" : `${Math.round(current.yieldPct)}%`}.`
+        : " No rejected units were recorded in the selected period.";
+
+    return `<div class="section-head"><div><h3>Board of Directors | Production performance</h3><p>Executive review of output, plan achievement, quality, operational delays and period-on-period movement.</p></div>${hasPermission("export_reports") ? `<button class="btn ghost" id="exportCsv">Export activity CSV</button>` : ""}</div>
+    <div class="panel" style="margin-bottom:16px"><div class="filters" style="align-items:end"><label class="field">Reporting date from<input id="reportFrom" type="date" value="${esc(from)}"></label><label class="field">Reporting date to<input id="reportTo" type="date" value="${esc(to)}"></label><label class="field">Production stage<select id="reportStageFilter"><option value="all" ${cfg.stage === "all" ? "selected" : ""}>All stages</option>${["manufacturing","holding","packaging"].map(x => `<option value="${x}" ${cfg.stage === x ? "selected" : ""}>${stageLabel[x]}</option>`).join("")}</select></label><label class="field">Batch<select id="reportBatchFilter"><option value="all">All batches</option>${state.batches.map(b => `<option value="${esc(b.id)}" ${cfg.batch === b.id ? "selected" : ""}>${esc(b.batchRef || b.skuName || b.id)}</option>`).join("")}</select></label><button class="btn primary" id="reportApply">Generate report</button></div><p class="panel-sub" style="margin:10px 0 0">Comparison: ${dateLabel(previousFrom)} – ${dateLabel(previousTo)} against ${dateLabel(from)} – ${dateLabel(to)} (equal-length periods).</p></div>
+    <div class="kpi-grid">
+      ${kpi("Planned output", fmt(current.planned), changeText(current.planned, previous.planned), "▤")}
+      ${kpi("Actual good output", fmt(current.good), changeText(current.good, previous.good), "✓")}
+      ${kpi("Plan achievement", current.planned ? `${pct}%` : "—", previous.achievement === null ? "No prior-period baseline" : changeText(current.achievement || 0, previous.achievement), "↗")}
+      ${kpi("Rejected quantity", fmt(current.rejected), changeText(current.rejected, previous.rejected), "!")}
+    </div>
+    <div class="dashboard-grid" style="margin-top:16px"><div class="panel"><h3>Executive assessment</h3><p class="panel-sub">${dateLabel(from)} to ${dateLabel(to)}</p><p style="line-height:1.7;margin:14px 0">${esc(insight + qualityInsight)}</p><div class="status-list"><div class="status-line"><span>Activities scheduled</span><strong>${selectedActivities.length}</strong></div><div class="status-line"><span>Activities completed to target</span><strong>${completed}</strong></div><div class="status-line"><span>Past-due activities not yet at target</span><strong>${delayed}</strong></div><div class="status-line"><span>Good output variance</span><strong>${current.variance > 0 ? "+" : ""}${fmt(current.variance)}</strong></div></div></div>
+    <div class="panel"><h3>Stage performance</h3><p class="panel-sub">Planned quantity compared with good output.</p>${stages.map(x => `<div class="bar-row"><span>${stageLabel[x.stage]}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, x.planned ? x.good / x.planned * 100 : 0)}%"></div></div><span class="bar-value">${x.planned ? `${Math.round(x.good / x.planned * 100)}%` : "—"}</span></div><div class="panel-sub" style="margin-bottom:12px">${fmt(x.good)} actual / ${fmt(x.planned)} planned · variance ${x.variance > 0 ? "+" : ""}${fmt(x.variance)}</div>`).join("") || `<p class="empty">No stage data for this selection.</p>`}</div></div>
+    <div class="panel" style="margin-top:16px"><h3>Daily production movement</h3><p class="panel-sub">Daily planned targets are aligned to scheduled dates; actual output and rejects use the recorded production date.</p><div class="table-wrap"><table><thead><tr><th>Date</th><th>Planned</th><th>Good output</th><th>Rejected</th><th>Variance</th><th>Achievement</th></tr></thead><tbody>${dailyRows.map(d => `<tr><td>${dateLabel(d.date)}</td><td>${fmt(d.planned)}</td><td>${fmt(d.actual)}</td><td>${fmt(d.rejected)}</td><td>${fmt(d.actual-d.planned)}</td><td>${d.planned ? `${Math.round(d.actual/d.planned*100)}%` : "—"}</td></tr>`).join("") || `<tr><td colspan="6" class="empty">No daily activity or production records found.</td></tr>`}</tbody></table></div></div>
+    <div class="panel" style="margin-top:16px"><h3>Batch performance analysis</h3><p class="panel-sub">Identify which batches contributed to output or production shortfalls. Use the column headings to sort.</p><div class="table-wrap"><table><thead><tr>${sortHeading("Batch", "reports", "batchRef")}${sortHeading("Product", "reports", "skuName")}${sortHeading("Planned", "reports", "planned")}${sortHeading("Good output", "reports", "good")}${sortHeading("Rejected", "reports", "rejected")}${sortHeading("Variance", "reports", "variance")}${sortHeading("Achievement", "reports", "achievement")}</tr></thead><tbody>${batchRows.map(x => `<tr><td><strong>${esc(x.batchRef)}</strong></td><td>${esc(x.skuName)}</td><td>${fmt(x.planned)}</td><td>${fmt(x.good)}</td><td>${fmt(x.rejected)}</td><td>${x.variance > 0 ? "+" : ""}${fmt(x.variance)}</td><td>${x.planned ? `${Math.round(x.good/x.planned*100)}%` : "—"}</td></tr>`).join("") || `<tr><td colspan="7" class="empty">No batch performance data for this selection.</td></tr>`}</tbody></table></div></div>
+    <p class="panel-sub" style="margin-top:12px">Reporting note: planned quantities are grouped by scheduled activity date; actual good and rejected quantities are grouped by production entry date. Holding is shown as a process stage and should not be interpreted as finished output. Period comparison uses the immediately preceding period of equal duration.</p>`;
 }
-
 function render() {
     if (!state.profile) return;
 
@@ -538,6 +636,17 @@ $("#viewRoot").addEventListener("click", e => {
         render();
     }
     if (e.target.id === "printTasker") window.print();
+    if (e.target.id === "reportApply") {
+        const from = $("#reportFrom")?.value || "";
+        const to = $("#reportTo")?.value || "";
+        if (!from || !to || from > to) return toast("Choose a valid reporting date range");
+        state.tableFilters.reports.from = from;
+        state.tableFilters.reports.to = to;
+        state.tableFilters.reports.stage = $("#reportStageFilter")?.value || "all";
+        state.tableFilters.reports.batch = $("#reportBatchFilter")?.value || "all";
+        render();
+        return;
+    }
     if (e.target.id === "dashApply") applyDashPeriod();
     if (e.target.id === "exportCsv") exportReport();
     if (e.target.id === "clearScheduleFilters") {
@@ -563,7 +672,7 @@ async function createManagementAccount(form) {
     let secondaryAuth;
     let createdUser;
     try {
-        secondaryApp = initializeApp(getApp().options, `management-account-${Date.now()}`);
+        secondaryApp = initializeApp(firebaseConfig, `management-account-${Date.now()}`);
         secondaryAuth = getAuth(secondaryApp);
         const credential = await createUserWithEmailAndPassword(secondaryAuth, email, password);
         createdUser = credential.user;
@@ -625,8 +734,16 @@ $("#viewRoot").addEventListener("change", e => {
         cfg.batch = $("#scheduleBatch")?.value || "all";
         render();
     }
-    if (e.target.id === "reportStageFilter") {
-        state.tableFilters.reports.stage = e.target.value;
+    if (e.target.id === "reportStageFilter") state.tableFilters.reports.stage = e.target.value;
+    if (e.target.id === "reportBatchFilter") state.tableFilters.reports.batch = e.target.value;
+    if (e.target.id === "reportApply") {
+        const from = $("#reportFrom")?.value || "";
+        const to = $("#reportTo")?.value || "";
+        if (!from || !to || from > to) return toast("Choose a valid reporting date range");
+        state.tableFilters.reports.from = from;
+        state.tableFilters.reports.to = to;
+        state.tableFilters.reports.stage = $("#reportStageFilter")?.value || "all";
+        state.tableFilters.reports.batch = $("#reportBatchFilter")?.value || "all";
         render();
     }
 });
