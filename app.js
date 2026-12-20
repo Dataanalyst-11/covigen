@@ -39,6 +39,8 @@ const state = {
     activities: [],
     entries: [],
     users: [],
+    taskerMode: "today",
+    taskerDate: today(),
     period: {
         from: new Date(
             new Date().getFullYear(),
@@ -350,23 +352,25 @@ function activityTable(rows) {
 }
 
 function tasker() {
-    const d = $("#taskDate")?.value || today();
-    const stage = $("#taskStage")?.value || "all";
-    const status = $("#taskStatus")?.value || "all";
+    const selectedDate = state.taskerMode === "today" ? today() : (state.taskerDate || today());
 
-    let rows = state.activities.filter(a =>
-        a.activityDate === d ||
-        (a.activityDate < d && statusFor(a) !== "completed")
-    );
+    // Daily tasker displays only activities scheduled on the selected calendar day.
+    // Overdue activities are intentionally not carried forward into another day.
+    let rows = state.activities.filter(a => a.activityDate === selectedDate);
 
-    if (stage !== "all") rows = rows.filter(a => a.stage === stage);
-    if (status !== "all") rows = rows.filter(a => statusFor(a) === status);
+    rows.sort((a, b) => {
+        const stageOrder = { manufacturing: 1, holding: 2, packaging: 3 };
+        return (stageOrder[a.stage] || 9) - (stageOrder[b.stage] || 9) ||
+            (a.batchRef || "").localeCompare(b.batchRef || "");
+    });
 
-    rows.sort((a, b) =>
-        (a.activityDate || "").localeCompare(b.activityDate || "")
-    );
-
-    return `<div class="section-head"><div><h3>Daily production tasker</h3><p>Scheduled work for the selected date, including overdue carry-forward.</p></div><div class="filters"><input id="taskDate" type="date" value="${d}"><select id="taskStage"><option value="all">All stages</option><option value="manufacturing" ${stage === "manufacturing" ? "selected" : ""}>Manufacturing</option><option value="holding" ${stage === "holding" ? "selected" : ""}>Holding / settling</option><option value="packaging" ${stage === "packaging" ? "selected" : ""}>Packaging</option></select><select id="taskStatus"><option value="all">All statuses</option>${["pending", "in-progress", "completed", "delayed"].map(s => `<option ${status === s ? "selected" : ""}>${s}</option>`).join("")}</select><button class="btn ghost" id="printTasker">Print sheet</button></div></div>${activityTable(rows)}`;
+    const isToday = state.taskerMode === "today";
+    return `<div class="section-head"><div><h3>Daily production tasker</h3><p>Activities scheduled for ${dateLabel(selectedDate)} only.</p></div><div class="filters">
+        <button class="btn ${isToday ? "primary" : "ghost"}" id="taskToday" type="button" aria-pressed="${isToday}">Today</button>
+        <button class="btn ${!isToday ? "primary" : "ghost"}" id="taskCustom" type="button" aria-pressed="${!isToday}">Custom</button>
+        ${!isToday ? `<label class="tasker-date-label" for="taskDate">Select date</label><input id="taskDate" type="date" value="${esc(selectedDate)}" aria-label="Select tasker date">` : ""}
+        <button class="btn ghost" id="printTasker" type="button">Print sheet</button>
+    </div></div>${activityTable(rows)}`;
 }
 
 function batches() {
@@ -456,13 +460,27 @@ $("#viewRoot").addEventListener("click", e => {
     if (e.target.id === "savePermissions") savePermissions();
     if (e.target.id === "bootstrapSuperAdmin") bootstrapSuperAdmin();
 
+    if (e.target.id === "taskToday") {
+        state.taskerMode = "today";
+        state.taskerDate = today();
+        render();
+    }
+    if (e.target.id === "taskCustom") {
+        state.taskerMode = "custom";
+        state.taskerDate = state.taskerDate || today();
+        render();
+    }
     if (e.target.id === "printTasker") window.print();
     if (e.target.id === "dashApply") applyDashPeriod();
     if (e.target.id === "exportCsv") exportReport();
 });
 
 $("#viewRoot").addEventListener("change", e => {
-    if (["taskDate", "taskStage", "taskStatus"].includes(e.target.id)) render();
+    if (e.target.id === "taskDate") {
+        state.taskerDate = e.target.value || today();
+        state.taskerMode = "custom";
+        render();
+    }
     if (e.target.id === "permissionUser") syncPermissionChecklist();
 });
 
