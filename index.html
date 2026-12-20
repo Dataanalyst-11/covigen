@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#102a43">
-  <title>MIS | Covigen</title>
+  <title>Covigen MIS</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./styles.css">
@@ -34,11 +34,12 @@
         <button class="nav-item" data-view="batches"><span>◫</span> Batch register</button>
         <button class="nav-item" data-view="products"><span>◇</span> Products & workflows</button>
         <button class="nav-item" data-view="reports"><span>▥</span> Reports</button>
+        <button class="nav-item hidden" data-view="permissions"><span>⚙</span> User permissions</button>
       </nav>
       <div class="sidebar-bottom"><div class="user-mini"><div class="avatar" id="userInitial">U</div><div><strong id="userName">User</strong><small id="userRole">Role</small></div></div><button id="logoutBtn" class="logout">Sign out ↗</button></div>
     </aside>
     <main class="main-area">
-      <header class="topbar"><div><p class="eyebrow" id="pageEyebrow">MIS OPERATIONS</p><h2 id="pageTitle">Overview</h2></div><div class="top-actions"><span id="todayLabel" class="date-chip"></span><button id="refreshBtn" class="btn ghost">↻ Refresh</button></div></header>
+      <header class="topbar"><div><p class="eyebrow" id="pageEyebrow">PRODUCTION OPERATIONS</p><h2 id="pageTitle">Overview</h2></div><div class="top-actions"><span id="todayLabel" class="date-chip"></span><button id="refreshBtn" class="btn ghost">↻ Refresh</button></div></header>
       <section id="viewRoot" class="view-root"></section>
     </main>
   </div>
