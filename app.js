@@ -73,7 +73,7 @@ const stageLabel = {
     packaging: "Packaging"
 };
 
-const fmt = n => Number(n || 0).toLocaleString("en-KE");
+const fmt = n => Math.round(Number(n || 0)).toLocaleString("en-KE");
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({
     "&": "&amp;",
@@ -610,7 +610,7 @@ async function newBatch() {
         return;
     }
 
-    showModal("Create production batch", `<form id="batchForm"><div class="form-grid">${field("Batch reference", "batchRef", "text", "", true)}${selectField("Product / SKU", "productId", state.products.map(p => ({ value: p.id, label: p.name })))}${field("Planned batch quantity", "targetQty", "number", "", true, 'min="0.01" step="any"')}${field("Planned start date", "startDate", "date", today(), true)}${field("Priority", "priority", "text", "Normal")}${field("Total packing hours (optional)", "packHours", "number", "", "", 'min="0" step="0.25"')}</div>${formButtons()}</form>`);
+    showModal("Create production batch", `<form id="batchForm"><div class="form-grid">${field("Batch reference", "batchRef", "text", "", true)}${selectField("Product / SKU", "productId", state.products.map(p => ({ value: p.id, label: p.name })))}${field("Planned batch quantity", "targetQty", "number", "", true, 'min="1" step="1"')}${field("Planned start date", "startDate", "date", today(), true)}${field("Priority", "priority", "text", "Normal")}${field("Total packing hours (optional)", "packHours", "number", "", "", 'min="0" step="0.25"')}</div>${formButtons()}</form>`);
 
     $("#batchForm").onsubmit = async e => {
         e.preventDefault();
@@ -622,7 +622,7 @@ async function newBatch() {
             batchRef: f.get("batchRef").trim(),
             productId: product.id,
             skuName: product.name,
-            targetQty: Number(f.get("targetQty")),
+            targetQty: Math.round(Number(f.get("targetQty"))),
             startDate: f.get("startDate"),
             priority: f.get("priority") || "Normal",
             packHours: Number(f.get("packHours") || 0),
@@ -660,7 +660,7 @@ async function newActivity() {
         return;
     }
 
-    showModal("Schedule activity", `<form id="activityForm"><div class="form-grid">${selectField("Batch", "batchId", state.batches.map(b => ({ value: b.id, label: `${b.batchRef} — ${b.skuName}` })))}${selectField("Stage", "stage", ["manufacturing", "holding", "packaging"].map(s => ({ value: s, label: stageLabel[s] })))}${field("Scheduled date", "activityDate", "date", today(), true)}${field("Daily target quantity (optional)", "targetQty", "number", "", "", 'min="0" step="any"')}<label class="field full-span">Supervisor / assignee<input name="assignedTo" placeholder="Name or user email"></label></div>${formButtons()}</form>`);
+    showModal("Schedule activity", `<form id="activityForm"><div class="form-grid">${selectField("Batch", "batchId", state.batches.map(b => ({ value: b.id, label: `${b.batchRef} — ${b.skuName}` })))}${selectField("Stage", "stage", ["manufacturing", "holding", "packaging"].map(s => ({ value: s, label: stageLabel[s] })))}${field("Scheduled date", "activityDate", "date", today(), true)}${field("Daily target quantity (optional)", "targetQty", "number", "", "", 'min="0" step="1"')}<label class="field full-span">Supervisor / assignee<input name="assignedTo" placeholder="Name or user email"></label></div>${formButtons()}</form>`);
 
     $("#activityForm").onsubmit = async e => {
         e.preventDefault();
@@ -674,7 +674,7 @@ async function newActivity() {
             skuName: b.skuName,
             stage: f.get("stage"),
             activityDate: f.get("activityDate"),
-            targetQty: f.get("targetQty") ? Number(f.get("targetQty")) : null,
+            targetQty: f.get("targetQty") ? Math.round(Number(f.get("targetQty"))) : null,
             assignedTo: f.get("assignedTo"),
             status: "pending",
             createdAt: serverTimestamp(),
@@ -691,14 +691,14 @@ async function recordOutput(activityId) {
     if (!hasPermission("record_production")) return toast("You do not have permission to record production");
     const a = state.activities.find(x => x.id === activityId);
 
-    showModal("Record production output", `<form id="entryForm"><div class="panel-sub">${esc(a.batchRef || "")} · ${esc(a.skuName || "")} · ${stageLabel[a.stage]}</div><div class="form-grid">${field("Good quantity completed", "goodQty", "number", "", true, 'min="0" step="any"')}${field("Rejected / damaged quantity", "rejectedQty", "number", "0", false, 'min="0" step="any"')}${field("Production date", "entryDate", "date", today(), true)}${field("Shift / team", "team", "text", "")}${field("Start time", "startTime", "time", "")}${field("End time", "endTime", "time", "")}<label class="field full-span">Remarks<textarea name="remarks"></textarea></label></div>${formButtons()}</form>`);
+    showModal("Record production output", `<form id="entryForm"><div class="panel-sub">${esc(a.batchRef || "")} · ${esc(a.skuName || "")} · ${stageLabel[a.stage]}</div><div class="form-grid">${field("Good quantity completed", "goodQty", "number", "", true, 'min="0" step="1"')}${field("Rejected / damaged quantity", "rejectedQty", "number", "0", false, 'min="0" step="1"')}${field("Production date", "entryDate", "date", today(), true)}${field("Shift / team", "team", "text", "")}${field("Start time", "startTime", "time", "")}${field("End time", "endTime", "time", "")}<label class="field full-span">Remarks<textarea name="remarks"></textarea></label></div>${formButtons()}</form>`);
 
     $("#entryForm").onsubmit = async e => {
         e.preventDefault();
 
         const f = new FormData(e.target);
-        const good = Number(f.get("goodQty"));
-        const reject = Number(f.get("rejectedQty") || 0);
+        const good = Math.round(Number(f.get("goodQty")));
+        const reject = Math.round(Number(f.get("rejectedQty") || 0));
 
         if (good + reject <= 0) {
             toast("Enter a quantity greater than zero");
@@ -782,11 +782,11 @@ async function writeAudit(entityType, entityId, action, before, after) {
 async function editActivity(id) {
     if (!hasPermission("edit_plans")) return toast("You do not have permission to edit plans");
     const a = state.activities.find(x => x.id === id); if (!a) return;
-    showModal("Edit scheduled activity", `<form id="editActivityForm"><div class="form-grid">${field("Scheduled date", "activityDate", "date", a.activityDate, true)}${field("Daily target quantity", "targetQty", "number", a.targetQty ?? "", false, 'min="0" step="any"')}${selectField("Status", "status", ["pending","in-progress","completed","cancelled"].map(x=>({value:x,label:x})), a.status || "pending")}${field("Supervisor / assignee", "assignedTo", "text", a.assignedTo || "")}</div>${formButtons()}</form>`);
+    showModal("Edit scheduled activity", `<form id="editActivityForm"><div class="form-grid">${field("Scheduled date", "activityDate", "date", a.activityDate, true)}${field("Daily target quantity", "targetQty", "number", a.targetQty ?? "", false, 'min="0" step="1"')}${selectField("Status", "status", ["pending","in-progress","completed","cancelled"].map(x=>({value:x,label:x})), a.status || "pending")}${field("Supervisor / assignee", "assignedTo", "text", a.assignedTo || "")}</div>${formButtons()}</form>`);
     $("#editActivityForm").onsubmit = async e => {
         e.preventDefault(); const f = new FormData(e.target);
         const before = { activityDate:a.activityDate, targetQty:a.targetQty ?? null, status:a.status || "pending", assignedTo:a.assignedTo || "" };
-        const after = { activityDate:f.get("activityDate"), targetQty:f.get("targetQty") === "" ? null : Number(f.get("targetQty")), status:f.get("status"), assignedTo:f.get("assignedTo") };
+        const after = { activityDate:f.get("activityDate"), targetQty:f.get("targetQty") === "" ? null : Math.round(Number(f.get("targetQty"))), status:f.get("status"), assignedTo:f.get("assignedTo") };
         const auditAfter = { ...after };
         await updateDoc(doc(db,"activities",id), { ...after, manualOverrideFields: arrayUnion("activityDate", "targetQty") });
         await writeAudit("activity",id,"plan_updated",before,auditAfter);
@@ -797,11 +797,11 @@ async function editActivity(id) {
 async function editBatch(id) {
     if (!hasPermission("edit_batches")) return toast("You do not have permission to edit batches");
     const b = state.batches.find(x => x.id === id); if (!b) return;
-    showModal("Edit batch commitment", `<form id="editBatchForm"><div class="form-grid">${field("Planned batch quantity", "targetQty", "number", b.targetQty, true, 'min="0" step="any"')}${field("Planned start date", "startDate", "date", b.startDate, true)}${field("Priority", "priority", "text", b.priority || "Normal")}</div>${formButtons()}</form>`);
+    showModal("Edit batch commitment", `<form id="editBatchForm"><div class="form-grid">${field("Planned batch quantity", "targetQty", "number", b.targetQty, true, 'min="0" step="1"')}${field("Planned start date", "startDate", "date", b.startDate, true)}${field("Priority", "priority", "text", b.priority || "Normal")}</div>${formButtons()}</form>`);
     $("#editBatchForm").onsubmit = async e => {
         e.preventDefault(); const f = new FormData(e.target);
         const before = { targetQty:b.targetQty, startDate:b.startDate, priority:b.priority || "Normal" };
-        const after = { targetQty:Number(f.get("targetQty")), startDate:f.get("startDate"), priority:f.get("priority") || "Normal" };
+        const after = { targetQty:Math.round(Number(f.get("targetQty"))), startDate:f.get("startDate"), priority:f.get("priority") || "Normal" };
         const auditAfter = { ...after };
         await updateDoc(doc(db,"batches",id), { ...after, manualOverrideFields: arrayUnion("targetQty", "startDate", "priority") });
         await writeAudit("batch",id,"batch_plan_updated",before,auditAfter);
