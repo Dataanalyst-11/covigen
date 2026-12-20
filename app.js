@@ -1,6 +1,6 @@
 
-import { auth, db, firebaseConfigured, firebaseConfig } from "./firebase.js";
-import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+import { auth, db, firebaseConfigured } from "./firebase.js";
+import { initializeApp, deleteApp, getApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import { getAuth, createUserWithEmailAndPassword, deleteUser, signOut, onAuthStateChanged, signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import {
   collection, doc, getDoc, getDocs, addDoc, setDoc, updateDoc, query, where, orderBy,
@@ -563,7 +563,7 @@ async function createManagementAccount(form) {
     let secondaryAuth;
     let createdUser;
     try {
-        secondaryApp = initializeApp(firebaseConfig, `management-account-${Date.now()}`);
+        secondaryApp = initializeApp(getApp().options, `management-account-${Date.now()}`);
         secondaryAuth = getAuth(secondaryApp);
         const credential = await createUserWithEmailAndPassword(secondaryAuth, email, password);
         createdUser = credential.user;
