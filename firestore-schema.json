@@ -6,7 +6,8 @@
       "email": "string",
       "role": "manager|supervisor|management|admin",
       "active": "boolean",
-      "createdAt": "timestamp"
+      "createdAt": "timestamp",
+      "permissions": "map (includes manual_status_override; grant only to the administrator)"
     }
   },
   "products": {
@@ -50,7 +51,12 @@
       "assignedTo": "string|null",
       "status": "pending|in-progress|completed|cancelled",
       "createdBy": "uid",
-      "createdAt": "timestamp"
+      "createdAt": "timestamp",
+      "manualStatusOverride": "boolean (true when administrator manually overrides the calculated status)",
+      "manualStatus": "completed|shortfall-review|quality-check|pending|delayed|cancelled",
+      "manualStatusReason": "string",
+      "manualStatusBy": "uid",
+      "manualStatusAt": "timestamp"
     }
   },
   "production_entries": {
