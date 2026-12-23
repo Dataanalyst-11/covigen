@@ -42,6 +42,12 @@ const state = {
     users: [],
     taskerMode: "today",
     taskerDate: today(),
+    dashboardFilter: {
+        mode: "today",
+        customDate: today(),
+        from: today(),
+        to: today()
+    },
     tableFilters: {
         products: { stage: "all", sort: "name", dir: "asc" },
         batches: { search: "", sort: "batchRef", dir: "asc" },
@@ -314,7 +320,9 @@ function sortHeading(label, view, key) {
 }
 
 function dashboard() {
-    const { from, to } = state.period;
+    const filter = state.dashboardFilter;
+    const from = filter.mode === "custom" ? filter.customDate : filter.from;
+    const to = filter.mode === "custom" ? filter.customDate : filter.to;
 
     const periodActivities = state.activities.filter(a =>
         a.activityDate >= from &&
@@ -354,7 +362,17 @@ function dashboard() {
         .sort((a, b) => (a.activityDate || "").localeCompare(b.activityDate || ""))
         .slice(0, 8);
 
-    return `<div class="section-head"><div><h3>Production at a glance</h3><p>Planned work, actual output and operational exceptions.</p></div><div class="filters"><input id="dashFrom" type="date" value="${from}"><input id="dashTo" type="date" value="${to}"><button class="btn ghost" id="dashApply">Apply period</button></div></div>
+    const isToday = filter.mode === "today";
+    const isCustom = filter.mode === "custom";
+    const isRange = filter.mode === "range";
+    const filterControls = `<div class="filters dashboard-date-filters">
+        <button class="btn ${isToday ? "primary" : "ghost"}" id="dashToday" type="button" aria-pressed="${isToday}">Today</button>
+        <button class="btn ${isCustom ? "primary" : "ghost"}" id="dashCustom" type="button" aria-pressed="${isCustom}">Custom</button>
+        <button class="btn ${isRange ? "primary" : "ghost"}" id="dashRange" type="button" aria-pressed="${isRange}">Range</button>
+        ${isCustom ? `<label class="dashboard-date-label" for="dashCustomDate">Date</label><input id="dashCustomDate" type="date" value="${esc(filter.customDate)}"><button class="btn ghost" id="dashApplyCustom" type="button">Apply</button>` : ""}
+        ${isRange ? `<label class="dashboard-date-label" for="dashFrom">From</label><input id="dashFrom" type="date" value="${esc(filter.from)}"><label class="dashboard-date-label" for="dashTo">To</label><input id="dashTo" type="date" value="${esc(filter.to)}"><button class="btn ghost" id="dashApplyRange" type="button">Apply</button>` : ""}
+    </div>`;
+    return `<div class="section-head"><div><h3>Production at a glance</h3><p>Planned work, actual output and operational exceptions.</p></div>${filterControls}</div>
     <div class="kpi-grid">${kpi("Manufacturing output", fmt(actualM), "Actual good units recorded", "⚙")}${kpi("Packaging output", fmt(actualP), "Actual packed good units", "▣")}${kpi("Activities completed", `${complete}/${due.length}`, `${pct(complete, due.length)}% of activities due to date`, "✓")}${kpi("Overdue activities", fmt(delayed), "Incomplete tasks past scheduled date", "!")}</div>
     <div class="dashboard-grid"><div class="panel"><h3>Planned vs actual output</h3><p class="panel-sub">Target totals are based only on activities with a target quantity.</p>
     ${[["Manufacturing", mTarget, actualM, ""], ["Packaging", pTarget, actualP, "pack"]].map(([n, t, a, c]) =>
@@ -647,7 +665,27 @@ $("#viewRoot").addEventListener("click", e => {
         render();
         return;
     }
-    if (e.target.id === "dashApply") applyDashPeriod();
+    if (e.target.id === "dashToday") {
+        const date = today();
+        state.dashboardFilter = { mode: "today", customDate: date, from: date, to: date };
+        render();
+        return;
+    }
+    if (e.target.id === "dashCustom") {
+        state.dashboardFilter.mode = "custom";
+        state.dashboardFilter.customDate = state.dashboardFilter.customDate || today();
+        render();
+        return;
+    }
+    if (e.target.id === "dashRange") {
+        state.dashboardFilter.mode = "range";
+        state.dashboardFilter.from = state.dashboardFilter.from || today();
+        state.dashboardFilter.to = state.dashboardFilter.to || today();
+        render();
+        return;
+    }
+    if (e.target.id === "dashApplyCustom") applyDashCustomDate();
+    if (e.target.id === "dashApplyRange") applyDashRange();
     if (e.target.id === "exportCsv") exportReport();
     if (e.target.id === "clearScheduleFilters") {
         state.tableFilters.schedule = { from: "", to: "", batch: "all", sort: "activityDate", dir: "asc" };
@@ -993,16 +1031,26 @@ async function editBatch(id) {
     };
 }
 
-function applyDashPeriod() {
-    const from = $("#dashFrom").value;
-    const to = $("#dashTo").value;
+function applyDashCustomDate() {
+    const date = $("#dashCustomDate")?.value || "";
+    if (!date) return toast("Choose a date");
+    state.dashboardFilter.mode = "custom";
+    state.dashboardFilter.customDate = date;
+    state.dashboardFilter.from = date;
+    state.dashboardFilter.to = date;
+    render();
+}
 
+function applyDashRange() {
+    const from = $("#dashFrom")?.value || "";
+    const to = $("#dashTo")?.value || "";
     if (!from || !to || from > to) {
-        toast("Choose a valid reporting date range");
+        toast("Choose a valid date range");
         return;
     }
-
-    state.period = { from, to };
+    state.dashboardFilter.mode = "range";
+    state.dashboardFilter.from = from;
+    state.dashboardFilter.to = to;
     render();
 }
 
