@@ -22,6 +22,7 @@ const PERMISSIONS = [
     ["create_activities", "Create scheduled activities"],
     ["edit_plans", "Edit schedules, dates and daily targets"],
     ["record_production", "Record actual production"],
+    ["manual_status_override", "Manually override production status (Admin only)"],
     ["import_plans", "Import and update production plans"],
     ["view_reports", "View reports"],
     ["export_reports", "Export reports"]
@@ -110,6 +111,8 @@ function hasPermission(permission) {
     if (!p || p.active === false) return false;
     if (p.superAdmin === true) return true;
     if (p.permissions && typeof p.permissions === "object") return p.permissions[permission] === true;
+    // Manual status override is deliberately excluded from legacy role-wide grants.
+    if (permission === "manual_status_override") return false;
     // Backward-compatible access for existing profiles until Super Admin assigns granular rights.
     if (["manager", "admin"].includes(p.role)) return true;
     if (p.role === "supervisor") return ["view_dashboard", "view_plans", "record_production", "view_reports"].includes(permission);
@@ -272,16 +275,30 @@ $("#modalBody").addEventListener("click", e => {
 });
 
 function statusFor(a) {
-    const actual = state.entries
-        .filter(x => x.activityId === a.id)
-        .reduce((s, x) => s + Number(x.goodQty || 0), 0);
+    const actual = actualFor(a);
+    const target = Number(a.targetQty || 0);
 
     if (a.status === "cancelled") return "cancelled";
-    if (a.targetQty && actual >= Number(a.targetQty)) return "completed";
-    if (actual > 0) return "in-progress";
+    // An authorised administrator override takes precedence until the next output entry.
+    if (a.manualStatusOverride === true && a.manualStatus) return a.manualStatus;
+    if (actual > 0 && target > 0) {
+        if (actual === target) return "completed";
+        if (actual < target) return "shortfall-review";
+        return "quality-check";
+    }
     if (a.activityDate < today()) return "delayed";
+    return "pending";
+}
 
-    return a.status || "pending";
+function statusLabel(status) {
+    return ({
+        "shortfall-review": "Production Shortfall Review",
+        "quality-check": "Quality Verification Required",
+        "completed": "Completed",
+        "pending": "Pending",
+        "delayed": "Delayed",
+        "cancelled": "Cancelled"
+    })[status] || status;
 }
 
 function actualFor(a) {
@@ -337,6 +354,9 @@ function dashboard() {
     const due = periodActivities.filter(a => a.activityDate <= to);
     const delayed = due.filter(a => statusFor(a) === "delayed").length;
     const complete = due.filter(a => statusFor(a) === "completed").length;
+    const statusRecorded = due.filter(a => actualFor(a) > 0);
+    const shortfallCount = statusRecorded.filter(a => statusFor(a) === "shortfall-review").length;
+    const qualityCheckCount = statusRecorded.filter(a => statusFor(a) === "quality-check").length;
 
     const actualM = periodEntries
         .filter(e => e.stage === "manufacturing")
@@ -374,18 +394,23 @@ function dashboard() {
     </div>`;
     return `<div class="section-head"><div><h3>Production at a glance</h3><p>Planned work, actual output and operational exceptions.</p></div>${filterControls}</div>
     <div class="kpi-grid">${kpi("Manufacturing output", fmt(actualM), "Actual good units recorded", "⚙")}${kpi("Packaging output", fmt(actualP), "Actual packed good units", "▣")}${kpi("Activities completed", `${complete}/${due.length}`, `${pct(complete, due.length)}% of activities due to date`, "✓")}${kpi("Overdue activities", fmt(delayed), "Incomplete tasks past scheduled date", "!")}</div>
+    <div class="panel production-status-summary"><h3>Production status summary</h3><p class="panel-sub">Director's view of activities with output recorded in the selected period.</p><div class="status-summary-grid">
+      <div class="status-summary-item completed"><strong>${complete}</strong><span>Completed</span></div>
+      <div class="status-summary-item shortfall"><strong>${shortfallCount}</strong><span>Production Shortfall Review</span></div>
+      <div class="status-summary-item quality"><strong>${qualityCheckCount}</strong><span>Quality Verification Required</span></div>
+    </div><p class="panel-sub">Below target is flagged for shortfall review; above target is flagged for quality verification. Exact target achievement is completed.</p></div>
     <div class="dashboard-grid"><div class="panel"><h3>Planned vs actual output</h3><p class="panel-sub">Target totals are based only on activities with a target quantity.</p>
     ${[["Manufacturing", mTarget, actualM, ""], ["Packaging", pTarget, actualP, "pack"]].map(([n, t, a, c]) =>
         `<div class="bar-row"><span>${n}</span><div class="bar-track"><div class="bar-fill ${c}" style="width:${Math.min(100, pct(a, t))}%"></div></div><span class="bar-value">${pct(a, t)}%</span></div><div class="panel-sub">${fmt(a)} actual / ${fmt(t)} target</div>`
     ).join("")}
-    </div><div class="panel"><h3>Activity status</h3><p class="panel-sub">All scheduled activities to date.</p><div class="status-list">${[["Completed", complete, ""], ["In progress", due.filter(a => statusFor(a) === "in-progress").length, "progress"], ["Pending", due.filter(a => statusFor(a) === "pending").length, "pending"], ["Delayed", delayed, "delayed"]].map(([n, v, c]) =>
+    </div><div class="panel"><h3>Activity status</h3><p class="panel-sub">All scheduled activities to date.</p><div class="status-list">${[["Completed", complete, ""], ["Production Shortfall Review", shortfallCount, "shortfall-review"], ["Quality Verification Required", qualityCheckCount, "quality-check"], ["Pending", due.filter(a => statusFor(a) === "pending").length, "pending"], ["Delayed", delayed, "delayed"]].map(([n, v, c]) =>
         `<div class="status-line"><span><i class="status-dot ${c}"></i>${n}</span><strong>${v}</strong></div>`
-    ).join("")}</div></div></div>
+    ).join("")}</div><p class="panel-sub">Status exceptions are calculated from recorded good output against each activity target.</p></div></div>
     <div class="section-head" style="margin-top:24px"><div><h3>Upcoming activities</h3><p>Activities scheduled from today onwards. Past activities are not shown here.</p></div><button class="btn ghost" data-goto="tasker">Open daily tasker</button></div>
     ${activityTable(upcoming)}</div>`;
 }
 
-function activityTable(rows) {
+function activityTable(rows, allowStatusOverride = false) {
     if (!rows.length) {
         return `<div class="table-wrap"><div class="empty">No scheduled activities yet. Create a batch and add its stage activities.</div></div>`;
     }
@@ -395,7 +420,7 @@ function activityTable(rows) {
         const actual = actualFor(a);
         const status = statusFor(a);
 
-        return `<tr><td>${dateLabel(a.activityDate)}</td><td><strong>${esc(b.batchRef || a.batchRef || "—")}</strong></td><td>${esc(b.skuName || a.skuName || "—")}</td><td><span class="tag ${a.stage}">${stageLabel[a.stage] || a.stage}</span></td><td>${a.targetQty != null ? fmt(a.targetQty) : "—"}</td><td>${fmt(actual)}</td><td><span class="tag ${status}">${status}</span></td><td>${hasPermission("edit_plans") ? `<button class="action-link" data-edit-activity="${a.id}">Edit plan</button>` : ""} ${canRecord() ? `<button class="action-link" data-record="${a.id}">Record output</button>` : ""}</td></tr>`;
+        return `<tr><td>${dateLabel(a.activityDate)}</td><td><strong>${esc(b.batchRef || a.batchRef || "—")}</strong></td><td>${esc(b.skuName || a.skuName || "—")}</td><td><span class="tag ${a.stage}">${stageLabel[a.stage] || a.stage}</span></td><td>${a.targetQty != null ? fmt(a.targetQty) : "—"}</td><td>${fmt(actual)}</td><td><span class="tag ${status}">${esc(statusLabel(status))}</span></td><td>${allowStatusOverride && hasPermission("manual_status_override") ? `<button class="action-link" data-manual-status="${a.id}">Change status</button>` : ""} ${hasPermission("edit_plans") ? `<button class="action-link" data-edit-activity="${a.id}">Edit plan</button>` : ""} ${canRecord() ? `<button class="action-link" data-record="${a.id}">Record output</button>` : ""}</td></tr>`;
     }).join("")}</tbody></table></div>`;
 }
 
@@ -418,7 +443,7 @@ function tasker() {
         <button class="btn ${!isToday ? "primary" : "ghost"}" id="taskCustom" type="button" aria-pressed="${!isToday}">Custom</button>
         ${!isToday ? `<label class="tasker-date-label" for="taskDate">Select date</label><input id="taskDate" type="date" value="${esc(selectedDate)}" aria-label="Select tasker date">` : ""}
         <button class="btn ghost" id="printTasker" type="button">Print sheet</button>
-    </div></div>${activityTable(rows)}`;
+    </div></div>${activityTable(rows, true)}`;
 }
 
 function batches() {
@@ -463,7 +488,7 @@ function schedule() {
     <div class="table-wrap"><table><thead><tr>${sortHeading("Date", "schedule", "activityDate")}${sortHeading("Batch ref", "schedule", "batchRef")}${sortHeading("Product", "schedule", "skuName")}${sortHeading("Stage", "schedule", "stage")}${sortHeading("Target qty", "schedule", "targetQty")}<th>Actual qty</th>${sortHeading("Status", "schedule", "status")}<th></th></tr></thead><tbody>${rows.map(a => {
         const b = state.batches.find(x => x.id === a.batchId) || {};
         const status = statusFor(a);
-        return `<tr><td>${dateLabel(a.activityDate)}</td><td><strong>${esc(b.batchRef || a.batchRef || "—")}</strong></td><td>${esc(b.skuName || a.skuName || "—")}</td><td><span class="tag ${a.stage}">${stageLabel[a.stage] || a.stage}</span></td><td>${a.targetQty != null ? fmt(a.targetQty) : "—"}</td><td>${fmt(actualFor(a))}</td><td><span class="tag ${status}">${status}</span></td><td>${hasPermission("edit_plans") ? `<button class="action-link" data-edit-activity="${a.id}">Edit plan</button>` : ""} ${canRecord() ? `<button class="action-link" data-record="${a.id}">Record output</button>` : ""}</td></tr>`;
+        return `<tr><td>${dateLabel(a.activityDate)}</td><td><strong>${esc(b.batchRef || a.batchRef || "—")}</strong></td><td>${esc(b.skuName || a.skuName || "—")}</td><td><span class="tag ${a.stage}">${stageLabel[a.stage] || a.stage}</span></td><td>${a.targetQty != null ? fmt(a.targetQty) : "—"}</td><td>${fmt(actualFor(a))}</td><td><span class="tag ${status}">${esc(statusLabel(status))}</span></td><td>${hasPermission("manual_status_override") ? `<button class="action-link" data-manual-status="${a.id}">Change status</button>` : ""} ${hasPermission("edit_plans") ? `<button class="action-link" data-edit-activity="${a.id}">Edit plan</button>` : ""} ${canRecord() ? `<button class="action-link" data-record="${a.id}">Record output</button>` : ""}</td></tr>`;
     }).join("") || `<tr><td colspan="8" class="empty">No activities match the selected filters.</td></tr>`}</tbody></table></div>`;
 }
 
@@ -632,6 +657,8 @@ $("#viewRoot").addEventListener("click", e => {
 
     const rec = e.target.closest("[data-record]");
     if (rec) { recordOutput(rec.dataset.record); return; }
+    const manualStatusButton = e.target.closest("[data-manual-status]");
+    if (manualStatusButton) { manualStatusOverride(manualStatusButton.dataset.manualStatus); return; }
     const editActivityButton = e.target.closest("[data-edit-activity]");
     if (editActivityButton) { editActivity(editActivityButton.dataset.editActivity); return; }
     const editBatchButton = e.target.closest("[data-edit-batch]");
@@ -936,6 +963,18 @@ async function recordOutput(activityId) {
             createdByEmail: state.user.email
         });
 
+        // A fresh output entry recalculates the status from actual versus target.
+        if (a.manualStatusOverride === true) {
+            await updateDoc(doc(db, "activities", a.id), {
+                manualStatusOverride: false,
+                manualStatus: "",
+                manualStatusReason: "",
+                manualStatusBy: "",
+                manualStatusAt: serverTimestamp()
+            });
+            await writeAudit("activity", a.id, "manual_status_override_cleared_by_new_output",
+                { manualStatus: a.manualStatus || "" }, { manualStatusOverride: false });
+        }
         closeModal();
         await loadAll();
         toast("Production entry saved");
@@ -1001,14 +1040,50 @@ async function writeAudit(entityType, entityId, action, before, after) {
     await addDoc(collection(db, "activity_history"), { entityType, entityId, action, before, after, changedBy: state.user.uid, changedAt: serverTimestamp() });
 }
 
+async function manualStatusOverride(id) {
+    if (!hasPermission("manual_status_override")) return toast("Only an authorised administrator can manually change production status");
+    const a = state.activities.find(x => x.id === id);
+    if (!a) return;
+    const current = statusFor(a);
+    const choices = [
+        ["completed", "Completed"],
+        ["shortfall-review", "Production Shortfall Review"],
+        ["quality-check", "Quality Verification Required"],
+        ["pending", "Pending"],
+        ["delayed", "Delayed"],
+        ["cancelled", "Cancelled"]
+    ];
+    showModal("Manual production status override", `<form id="manualStatusForm"><p class="panel-sub">${esc(a.batchRef || "")} · ${esc(a.skuName || "")} · ${stageLabel[a.stage] || a.stage}</p><div class="form-grid">${selectField("Production status", "manualStatus", choices.map(([value,label]) => ({value,label})), current)}<label class="field full-span">Reason for override<textarea name="reason" required placeholder="Explain why the automatically calculated status is being changed"></textarea></label></div><p class="panel-sub">This manual status remains in effect until the next production output is recorded.</p>${formButtons()}</form>`);
+    $("#manualStatusForm").onsubmit = async e => {
+        e.preventDefault();
+        const f = new FormData(e.target);
+        const selected = String(f.get("manualStatus") || "");
+        const reason = String(f.get("reason") || "").trim();
+        if (!choices.some(([value]) => value === selected) || !reason) return toast("Select a status and provide a reason");
+        await updateDoc(doc(db, "activities", id), {
+            manualStatusOverride: true,
+            manualStatus: selected,
+            manualStatusReason: reason,
+            manualStatusBy: state.user.uid,
+            manualStatusAt: serverTimestamp()
+        });
+        await writeAudit("activity", id, "production_status_manually_overridden",
+            { status: current, manualStatusOverride: a.manualStatusOverride === true },
+            { status: selected, reason, manualStatusOverride: true });
+        closeModal();
+        await loadAll();
+        toast("Production status updated and recorded in history");
+    };
+}
+
 async function editActivity(id) {
     if (!hasPermission("edit_plans")) return toast("You do not have permission to edit plans");
     const a = state.activities.find(x => x.id === id); if (!a) return;
-    showModal("Edit scheduled activity", `<form id="editActivityForm"><div class="form-grid">${field("Scheduled date", "activityDate", "date", a.activityDate, true)}${field("Daily target quantity", "targetQty", "number", a.targetQty ?? "", false, 'min="0" step="1"')}${selectField("Status", "status", ["pending","in-progress","completed","cancelled"].map(x=>({value:x,label:x})), a.status || "pending")}${field("Supervisor / assignee", "assignedTo", "text", a.assignedTo || "")}</div>${formButtons()}</form>`);
+    showModal("Edit scheduled activity", `<form id="editActivityForm"><div class="form-grid">${field("Scheduled date", "activityDate", "date", a.activityDate, true)}${field("Daily target quantity", "targetQty", "number", a.targetQty ?? "", false, 'min="0" step="1"')}${field("Supervisor / assignee", "assignedTo", "text", a.assignedTo || "")}</div>${formButtons()}</form>`);
     $("#editActivityForm").onsubmit = async e => {
         e.preventDefault(); const f = new FormData(e.target);
-        const before = { activityDate:a.activityDate, targetQty:a.targetQty ?? null, status:a.status || "pending", assignedTo:a.assignedTo || "" };
-        const after = { activityDate:f.get("activityDate"), targetQty:f.get("targetQty") === "" ? null : Math.round(Number(f.get("targetQty"))), status:f.get("status"), assignedTo:f.get("assignedTo") };
+        const before = { activityDate:a.activityDate, targetQty:a.targetQty ?? null, assignedTo:a.assignedTo || "" };
+        const after = { activityDate:f.get("activityDate"), targetQty:f.get("targetQty") === "" ? null : Math.round(Number(f.get("targetQty"))), assignedTo:f.get("assignedTo") };
         const auditAfter = { ...after };
         await updateDoc(doc(db,"activities",id), { ...after, manualOverrideFields: arrayUnion("activityDate", "targetQty") });
         await writeAudit("activity",id,"plan_updated",before,auditAfter);
