@@ -11,7 +11,8 @@ service cloud.firestore {
     function activeUser() { return hasProfile() && profile().get('active', true) == true; }
     function superAdmin() { return activeUser() && profile().get('superAdmin', false) == true; }
     function legacyRolePermission(permission) {
-      return !profile().keys().hasAny(['permissions']) && (
+      return !profile().keys().hasAny(['permissions']) &&
+        permission != 'manual_status_override' && (
         profile().get('role', '') in ['manager', 'admin'] ||
         (profile().get('role', '') == 'supervisor' && permission in ['view_dashboard','view_plans','record_production','view_reports']) ||
         (profile().get('role', '') == 'management' && permission in ['view_dashboard','view_plans','view_reports'])
@@ -63,7 +64,28 @@ service cloud.firestore {
     match /activities/{id} {
       allow read: if hasPermission('view_plans') || hasPermission('view_dashboard') || hasPermission('view_reports') || hasPermission('record_production') || hasPermission('create_activities') || hasPermission('edit_plans') || hasPermission('import_plans');
       allow create: if hasPermission('create_activities') || hasPermission('create_batches') || hasPermission('import_plans');
-      allow update: if hasPermission('edit_plans') || hasPermission('import_plans');
+      allow update: if (
+        (hasPermission('edit_plans') || hasPermission('import_plans')) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'manualStatusOverride','manualStatus','manualStatusReason','manualStatusBy','manualStatusAt'
+        ])
+      ) || (
+        hasPermission('record_production') &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'manualStatusOverride','manualStatus','manualStatusReason','manualStatusBy','manualStatusAt'
+        ]) &&
+        request.resource.data.get('manualStatusOverride', false) == false
+      ) || (
+        hasPermission('manual_status_override') &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'manualStatusOverride','manualStatus','manualStatusReason','manualStatusBy','manualStatusAt'
+        ]) &&
+        request.resource.data.get('manualStatusOverride', false) == true &&
+        request.resource.data.get('manualStatus', '') in [
+          'completed','shortfall-review','quality-check','pending','delayed','cancelled'
+        ] &&
+        request.resource.data.get('manualStatusBy', '') == request.auth.uid
+      );
       allow delete: if hasPermission('archive_records');
     }
     match /production_entries/{id} {
