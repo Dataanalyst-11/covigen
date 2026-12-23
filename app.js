@@ -394,7 +394,7 @@ function dashboard() {
     </div>`;
     return `<div class="section-head"><div><h3>Production at a glance</h3><p>Planned work, actual output and operational exceptions.</p></div>${filterControls}</div>
     <div class="kpi-grid">${kpi("Manufacturing output", fmt(actualM), "Actual good units recorded", "⚙")}${kpi("Packaging output", fmt(actualP), "Actual packed good units", "▣")}${kpi("Activities completed", `${complete}/${due.length}`, `${pct(complete, due.length)}% of activities due to date`, "✓")}${kpi("Overdue activities", fmt(delayed), "Incomplete tasks past scheduled date", "!")}</div>
-    <div class="panel production-status-summary"><h3>Production status summary</h3><p class="panel-sub">Director's view of activities with output recorded in the selected period.</p><div class="status-summary-grid">
+    <div class="panel production-status-summary"><h3>Production status summary</h3><p class="panel-sub">View of activities with output recorded in the selected period.</p><div class="status-summary-grid">
       <div class="status-summary-item completed"><strong>${complete}</strong><span>Completed</span></div>
       <div class="status-summary-item shortfall"><strong>${shortfallCount}</strong><span>Production Shortfall Review</span></div>
       <div class="status-summary-item quality"><strong>${qualityCheckCount}</strong><span>Quality Verification Required</span></div>
