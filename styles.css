@@ -20,3 +20,18 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:"DM Sans",sans-s
 /* Clickable table headings used by the report, product, batch and schedule sort controls. */
 .table-sort{border:0;background:transparent;color:inherit;text-transform:inherit;font-size:inherit;letter-spacing:inherit;font-weight:700;padding:0;cursor:pointer}
 .table-sort:hover{color:var(--blue)}
+
+/* Production output status rules */
+.tag.shortfall-review{background:#ffeded;color:#ba4242}
+.tag.quality-check{background:#fff4df;color:#9c6816}
+.status-dot.shortfall-review{background:#d94848}
+.status-dot.quality-check{background:#e5a323}
+.production-status-summary{margin:18px 0}
+.status-summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0}
+.status-summary-item{display:flex;flex-direction:column;gap:5px;padding:15px;border-radius:10px;background:#f5f7fa;border-left:4px solid #94a3b8}
+.status-summary-item strong{font-size:25px;line-height:1.1}
+.status-summary-item span{font-size:12px;font-weight:700}
+.status-summary-item.completed{border-left-color:#16866f}
+.status-summary-item.shortfall{border-left-color:#d94848}
+.status-summary-item.quality{border-left-color:#e5a323}
+@media(max-width:700px){.status-summary-grid{grid-template-columns:1fr}}
