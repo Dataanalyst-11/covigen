@@ -376,10 +376,22 @@ function dashboard() {
 
     const pct = (a, t) => t ? Math.round(a / t * 100) : 0;
 
-    // Upcoming means today and future only. Past overdue activities are excluded here.
+    // Upcoming activities on the Overview are limited to tomorrow only.
+    const tomorrowDate = new Date();
+    tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+    const tomorrow = tomorrowDate.toLocaleDateString("en-CA");
     const upcoming = state.activities
-        .filter(a => a.activityDate >= today() && a.status !== "cancelled")
-        .sort((a, b) => (a.activityDate || "").localeCompare(b.activityDate || ""))
+        .filter(a => a.activityDate === tomorrow && a.status !== "cancelled")
+        .sort((a, b) => (a.activityDate || "").localeCompare(b.activityDate || ""));
+
+    const dailyRemarks = state.entries
+        .filter(e => String(e.remarks || "").trim())
+        .sort((a, b) => {
+            const dateCompare = String(b.entryDate || "").localeCompare(String(a.entryDate || ""));
+            if (dateCompare) return dateCompare;
+            const timeOf = x => x.createdAt?.toDate ? x.createdAt.toDate().getTime() : (x.createdAt ? new Date(x.createdAt).getTime() : 0);
+            return timeOf(b) - timeOf(a);
+        })
         .slice(0, 8);
 
     const isToday = filter.mode === "today";
@@ -406,7 +418,11 @@ function dashboard() {
     </div><div class="panel"><h3>Activity status</h3><p class="panel-sub">All scheduled activities to date.</p><div class="status-list">${[["Completed", complete, ""], ["Production Shortfall Review", shortfallCount, "shortfall-review"], ["Quality Verification Required", qualityCheckCount, "quality-check"], ["Pending", due.filter(a => statusFor(a) === "pending").length, "pending"], ["Delayed", delayed, "delayed"]].map(([n, v, c]) =>
         `<div class="status-line"><span><i class="status-dot ${c}"></i>${n}</span><strong>${v}</strong></div>`
     ).join("")}</div><p class="panel-sub">Status exceptions are calculated from recorded good output against each activity target.</p></div></div>
-    <div class="section-head" style="margin-top:24px"><div><h3>Upcoming activities</h3><p>Activities scheduled from today onwards. Past activities are not shown here.</p></div><button class="btn ghost" data-goto="tasker">Open daily tasker</button></div>
+    <div class="panel" style="margin-top:24px"><h3>Daily Remarks</h3><p class="panel-sub">Recent remarks recorded with daily production output.</p><div class="table-wrap"><table><thead><tr><th>Production date</th><th>Stage</th><th>Batch ref</th><th>Product</th><th>Remarks</th></tr></thead><tbody>${dailyRemarks.map(e => {
+        const b = state.batches.find(x => x.id === e.batchId) || {};
+        return `<tr><td>${dateLabel(e.entryDate)}</td><td>${esc(stageLabel[e.stage] || e.stage || "—")}</td><td>${esc(b.batchRef || e.batchRef || "—")}</td><td>${esc(b.skuName || e.skuName || "—")}</td><td style="min-width:240px;white-space:pre-wrap">${esc(e.remarks)}</td></tr>`;
+    }).join("") || `<tr><td colspan="5" class="empty">No daily remarks have been recorded yet.</td></tr>`}</tbody></table></div><p class="panel-sub" style="margin:10px 0 0">Showing the latest ${dailyRemarks.length} remark${dailyRemarks.length === 1 ? "" : "s"}.</p></div>
+    <div class="section-head" style="margin-top:24px"><div><h3>Upcoming activities</h3><p>Activities scheduled for tomorrow only (${dateLabel(tomorrow)}).</p></div><button class="btn ghost" data-goto="tasker">Open daily tasker</button></div>
     ${activityTable(upcoming)}</div>`;
 }
 
