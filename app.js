@@ -394,7 +394,7 @@ function dashboard() {
     </div>`;
     return `<div class="section-head"><div><h3>Production at a glance</h3><p>Planned work, actual output and operational exceptions.</p></div>${filterControls}</div>
     <div class="kpi-grid">${kpi("Manufacturing output", fmt(actualM), "Actual good units recorded", "⚙")}${kpi("Packaging output", fmt(actualP), "Actual packed good units", "▣")}${kpi("Activities completed", `${complete}/${due.length}`, `${pct(complete, due.length)}% of activities due to date`, "✓")}${kpi("Overdue activities", fmt(delayed), "Incomplete tasks past scheduled date", "!")}</div>
-    <div class="panel production-status-summary"><h3>Production status summary</h3><p class="panel-sub">View of activities with output recorded in the selected period.</p><div class="status-summary-grid">
+    <div class="panel production-status-summary"><h3>Production status summary</h3><p class="panel-sub">Director's view of activities with output recorded in the selected period.</p><div class="status-summary-grid">
       <div class="status-summary-item completed"><strong>${complete}</strong><span>Completed</span></div>
       <div class="status-summary-item shortfall"><strong>${shortfallCount}</strong><span>Production Shortfall Review</span></div>
       <div class="status-summary-item quality"><strong>${qualityCheckCount}</strong><span>Quality Verification Required</span></div>
@@ -517,6 +517,20 @@ function reports() {
         (cfg.stage === "all" || e.stage === cfg.stage) &&
         (cfg.batch === "all" || e.batchId === cfg.batch)
     );
+    const remarkEntries = selectedEntries
+        .filter(e => String(e.remarks || "").trim())
+        .sort((a, b) => {
+            const dateCompare = String(b.entryDate || "").localeCompare(String(a.entryDate || ""));
+            if (dateCompare) return dateCompare;
+            const timeOf = x => x.createdAt?.toDate ? x.createdAt.toDate().getTime() : (x.createdAt ? new Date(x.createdAt).getTime() : 0);
+            return timeOf(b) - timeOf(a);
+        });
+    const recordedTime = value => {
+        const date = value?.toDate ? value.toDate() : (value ? new Date(value) : null);
+        return date && !Number.isNaN(date.getTime())
+            ? date.toLocaleString("en-KE", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
+            : "—";
+    };
     const previousActivities = state.activities.filter(a =>
         inRange(a.activityDate, previousFrom, previousTo) && a.status !== "cancelled" &&
         (cfg.stage === "all" || a.stage === cfg.stage) &&
@@ -606,6 +620,7 @@ function reports() {
     <div class="panel"><h3>Stage performance</h3><p class="panel-sub">Planned quantity compared with good output.</p>${stages.map(x => `<div class="bar-row"><span>${stageLabel[x.stage]}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, x.planned ? x.good / x.planned * 100 : 0)}%"></div></div><span class="bar-value">${x.planned ? `${Math.round(x.good / x.planned * 100)}%` : "—"}</span></div><div class="panel-sub" style="margin-bottom:12px">${fmt(x.good)} actual / ${fmt(x.planned)} planned · variance ${x.variance > 0 ? "+" : ""}${fmt(x.variance)}</div>`).join("") || `<p class="empty">No stage data for this selection.</p>`}</div></div>
     <div class="panel" style="margin-top:16px"><h3>Daily production movement</h3><p class="panel-sub">Daily planned targets are aligned to scheduled dates; actual output and rejects use the recorded production date.</p><div class="table-wrap"><table><thead><tr><th>Date</th><th>Planned</th><th>Good output</th><th>Rejected</th><th>Variance</th><th>Achievement</th></tr></thead><tbody>${dailyRows.map(d => `<tr><td>${dateLabel(d.date)}</td><td>${fmt(d.planned)}</td><td>${fmt(d.actual)}</td><td>${fmt(d.rejected)}</td><td>${fmt(d.actual-d.planned)}</td><td>${d.planned ? `${Math.round(d.actual/d.planned*100)}%` : "—"}</td></tr>`).join("") || `<tr><td colspan="6" class="empty">No daily activity or production records found.</td></tr>`}</tbody></table></div></div>
     <div class="panel" style="margin-top:16px"><h3>Batch performance analysis</h3><p class="panel-sub">Identify which batches contributed to output or production shortfalls. Use the column headings to sort.</p><div class="table-wrap"><table><thead><tr>${sortHeading("Batch", "reports", "batchRef")}${sortHeading("Product", "reports", "skuName")}${sortHeading("Planned", "reports", "planned")}${sortHeading("Good output", "reports", "good")}${sortHeading("Rejected", "reports", "rejected")}${sortHeading("Variance", "reports", "variance")}${sortHeading("Achievement", "reports", "achievement")}</tr></thead><tbody>${batchRows.map(x => `<tr><td><strong>${esc(x.batchRef)}</strong></td><td>${esc(x.skuName)}</td><td>${fmt(x.planned)}</td><td>${fmt(x.good)}</td><td>${fmt(x.rejected)}</td><td>${x.variance > 0 ? "+" : ""}${fmt(x.variance)}</td><td>${x.planned ? `${Math.round(x.good/x.planned*100)}%` : "—"}</td></tr>`).join("") || `<tr><td colspan="7" class="empty">No batch performance data for this selection.</td></tr>`}</tbody></table></div></div>
+    <div class="panel" style="margin-top:16px"><h3>Daily remarks &amp; production events</h3><p class="panel-sub">Remarks captured when production output was recorded, shown for the selected reporting dates, stage and batch.</p><div class="table-wrap"><table><thead><tr><th>Production date</th><th>Stage / batch</th><th>SKU</th><th>Good output</th><th>Rejected</th><th>Shift / team</th><th>Remarks</th><th>Recorded by</th><th>Time recorded</th></tr></thead><tbody>${remarkEntries.map(e => `<tr><td>${dateLabel(e.entryDate)}</td><td><strong>${esc(stageLabel[e.stage] || e.stage || "—")}</strong><div class="panel-sub">${esc(e.batchRef || "—")}</div></td><td>${esc(e.skuName || "—")}</td><td>${fmt(e.goodQty)}</td><td>${fmt(e.rejectedQty)}</td><td>${esc(e.team || "—")}</td><td style="min-width:240px;white-space:pre-wrap">${esc(e.remarks)}</td><td>${esc(e.createdByEmail || e.createdBy || "—")}</td><td>${recordedTime(e.createdAt)}</td></tr>`).join("") || `<tr><td colspan="9" class="empty">No production remarks were recorded for this reporting selection.</td></tr>`}</tbody></table></div><p class="panel-sub" style="margin:10px 0 0">${remarkEntries.length} remark${remarkEntries.length === 1 ? "" : "s"} found. Only entries with a non-empty remark are listed.</p></div>
     <p class="panel-sub" style="margin-top:12px">Reporting note: planned quantities are grouped by scheduled activity date; actual good and rejected quantities are grouped by production entry date. Holding is shown as a process stage and should not be interpreted as finished output. Period comparison uses the immediately preceding period of equal duration.</p>`;
 }
 function render() {
